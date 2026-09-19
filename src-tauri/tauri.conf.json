@@ -35,7 +35,7 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "bin/rekordbox_engine.py"
+      "bin/*.py"
     ]
   }
 }

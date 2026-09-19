@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""
+Harmonic/energy track-matching engine.
+
+Scores candidate tracks against a reference (a loaded deck) using:
+  - Camelot Wheel key compatibility
+  - BPM closeness
+  - Energy proxy (Rekordbox star Rating; there is no real Energy field
+    or Color-tag usage in this library)
+
+This module is intentionally standalone: it does not import or modify
+rekordbox_engine.py's deck-detection (_GROUP2_SCRIPT / get_deck_state)
+or library-loading (parse_library) code paths. Rating data comes from
+library_extras.load_metadata_map() rather than its own DB connection -
+two independent full-library scans landing on the same cache-expiry
+tick was making a cold chip click take ~12s.
+"""
+import re
+import random
+
+import library_extras
+
+_CAMELOT_RE = re.compile(r"^\s*(\d{1,2})\s*([AB])\s*$", re.IGNORECASE)
+
+KEY_WEIGHT = 0.55
+BPM_WEIGHT = 0.35
+ENERGY_WEIGHT = 0.10
+
+BPM_MAX_DIFF = 16.0  # BPM delta beyond which bpm_score bottoms out at 0
+
+
+def parse_camelot(key):
+    """'8B' -> (8, 'B'). Returns None for anything not in Camelot notation."""
+    if not key:
+        return None
+    m = _CAMELOT_RE.match(str(key))
+    if not m:
+        return None
+    num = int(m.group(1))
+    if not (1 <= num <= 12):
+        return None
+    return (num, m.group(2).upper())
+
+
+def camelot_score(key_a, key_b):
+    """1.0 same key, 0.8 adjacent (compatible), 0.7 relative maj/min, else 0.0."""
+    a = parse_camelot(key_a)
+    b = parse_camelot(key_b)
+    if a is None or b is None:
+        return 0.0
+    if a == b:
+        return 1.0
+    num_a, letter_a = a
+    num_b, letter_b = b
+    if letter_a == letter_b and (num_a - num_b) % 12 in (1, 11):
+        return 0.8
+    if num_a == num_b and letter_a != letter_b:
+        return 0.7
+    return 0.0
+
+
+def bpm_score(bpm_a, bpm_b, max_diff=BPM_MAX_DIFF):
+    if not bpm_a or not bpm_b:
+        return 0.0
+    diff = abs(float(bpm_a) - float(bpm_b))
+    return max(0.0, 1.0 - diff / max_diff)
+
+
+def energy_score(rating_a, rating_b):
+    if not rating_a or not rating_b:
+        return 0.0
+    diff = abs(int(rating_a) - int(rating_b))
+    return max(0.0, 1.0 - diff / 5.0)
+
+
+def load_energy_map():
+    """
+    Rating-only map keyed by "Title - Artist", built from
+    library_extras.load_metadata_map() (which already has Rating alongside
+    genre/play_count/date_created from its one shared, longer-lived cache)
+    rather than this module opening its own separate DB connection.
+    """
+    meta = library_extras.load_metadata_map()
+    return {name: m["rating"] for name, m in meta.items() if m.get("rating")}
+
+
+def score_track(reference, candidate, energy_map=None):
+    """
+    reference: dict with at least 'key' and 'bpm' (a loaded deck, or a track)
+    candidate: dict with 'key', 'bpm', 'full_name' (a library track)
+    """
+    energy_map = energy_map if energy_map is not None else {}
+    k = camelot_score(reference.get("key"), candidate.get("key"))
+    b = bpm_score(reference.get("bpm"), candidate.get("bpm"))
+
+    ref_name = reference.get("full_name") or f"{reference.get('title', '')} - {reference.get('artist', '')}"
+    cand_name = candidate.get("full_name", "")
+    ref_rating = energy_map.get(ref_name)
+    cand_rating = energy_map.get(cand_name)
+
+    if ref_rating and cand_rating:
+        e = energy_score(ref_rating, cand_rating)
+        return k * KEY_WEIGHT + b * BPM_WEIGHT + e * ENERGY_WEIGHT
+
+    norm = KEY_WEIGHT + BPM_WEIGHT
+    return k * (KEY_WEIGHT / norm) + b * (BPM_WEIGHT / norm)
+
+
+def top_matches(reference, library, limit=8, exclude_names=None):
+    exclude_names = exclude_names or set()
+    energy_map = load_energy_map()
+    scored = []
+    for t in library:
+        name = t.get("full_name")
+        if not name or name in exclude_names:
+            continue
+        s = score_track(reference, t, energy_map)
+        if s > 0:
+            scored.append((s, t))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [dict(t, match_score=round(s, 3)) for s, t in scored[:limit]]
+
+
+def recommend_for_decks(decks, library, exclude_names=None, limit=8):
+    """
+    Scores each library track against every loaded deck and keeps its best
+    score, so a track compatible with either deck surfaces (rather than
+    always favoring whichever deck happens to be first in the list).
+    """
+    if not decks:
+        return []
+    exclude_names = exclude_names or set()
+    energy_map = load_energy_map()
+    best_by_name = {}
+    for t in library:
+        name = t.get("full_name")
+        if not name or name in exclude_names:
+            continue
+        best = 0.0
+        for deck in decks:
+            s = score_track(deck, t, energy_map)
+            if s > best:
+                best = s
+        if best > 0:
+            best_by_name[name] = (best, t)
+
+    ranked = sorted(best_by_name.values(), key=lambda x: x[0], reverse=True)[:limit]
+    return [dict(t, match_score=round(s, 3)) for s, t in ranked]
+
+
+def recommend_bpm_only(decks, library, exclude_names=None, limit=8):
+    """'BPM Match' chip: ranks purely by tempo closeness, ignoring key."""
+    if not decks:
+        return []
+    exclude_names = exclude_names or set()
+    best_by_name = {}
+    for t in library:
+        name = t.get("full_name")
+        if not name or name in exclude_names:
+            continue
+        best = 0.0
+        for deck in decks:
+            s = bpm_score(deck.get("bpm"), t.get("bpm"))
+            if s > best:
+                best = s
+        if best > 0:
+            best_by_name[name] = (best, t)
+    ranked = sorted(best_by_name.values(), key=lambda x: x[0], reverse=True)[:limit]
+    return [dict(t, match_score=round(s, 3)) for s, t in ranked]
+
+
+def curveball_pick(decks, library, exclude_names=None, count=8):
+    """
+    'Curveball' chip: a deliberate wildcard. Picks tracks that are outside
+    the usual matching window for EVERY loaded deck (unrelated Camelot key
+    AND a BPM gap too wide to be a normal match) as a surprise transition
+    option, rather than the safe top-ranked picks.
+    """
+    if not decks:
+        return []
+    exclude_names = exclude_names or set()
+    candidates = []
+    for t in library:
+        name = t.get("full_name")
+        if not name or name in exclude_names:
+            continue
+        outside_all_decks = True
+        for deck in decks:
+            key_related = camelot_score(deck.get("key"), t.get("key")) > 0
+            bpm_close = bpm_score(deck.get("bpm"), t.get("bpm")) > 0.3
+            if key_related or bpm_close:
+                outside_all_decks = False
+                break
+        if outside_all_decks:
+            candidates.append(t)
+
+    if not candidates:
+        return []
+    picks = random.sample(candidates, k=min(count, len(candidates)))
+    return [dict(t, match_score=0.0) for t in picks]

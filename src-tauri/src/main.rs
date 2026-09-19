@@ -22,30 +22,58 @@ fn get_python_script_path() -> std::path::PathBuf {
     }
 }
 
+// std::process::Command::output() blocks the calling OS thread until the
+// child exits. Calling it directly inside an `async fn` command (as all
+// five below now correctly avoid) can stall the runtime thread driving the
+// webview's IPC/event loop for however long the python subprocess takes -
+// on a cache-cold call that's several seconds of a fully unresponsive
+// window. spawn_blocking moves the blocking wait off that thread.
+async fn run_python(args: Vec<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Command::new("python3").args(&args).output().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(|output| String::from_utf8_lossy(&output.stdout).to_string())
+}
+
 #[tauri::command]
 async fn get_rekordbox_tracks() -> Result<String, String> {
     let engine_path = get_python_script_path();
-    let output = Command::new("python3").arg(&engine_path).output().map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    run_python(vec![engine_path.to_string_lossy().to_string()]).await
 }
 
 #[tauri::command]
 async fn get_live_track() -> Result<String, String> {
     let engine_path = get_python_script_path();
-    let output = Command::new("python3").arg(&engine_path).arg("--live").output().map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    run_python(vec![engine_path.to_string_lossy().to_string(), "--live".into()]).await
 }
 
 #[tauri::command]
 async fn export_playlist(tracks_json: String, file_path: String) -> Result<String, String> {
     let engine_path = get_python_script_path();
-    let output = Command::new("python3").arg(&engine_path).arg("--export").arg(tracks_json).arg(file_path).output().map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    run_python(vec![engine_path.to_string_lossy().to_string(), "--export".into(), tracks_json, file_path]).await
+}
+
+#[tauri::command]
+async fn get_track_view(mode: String, crate_id: Option<String>) -> Result<String, String> {
+    let engine_path = get_python_script_path();
+    let mut args = vec![engine_path.to_string_lossy().to_string(), "--view".into(), mode];
+    if let Some(id) = crate_id {
+        args.push(id);
+    }
+    run_python(args).await
+}
+
+#[tauri::command]
+async fn get_trending(tracks_json: String) -> Result<String, String> {
+    let engine_path = get_python_script_path();
+    run_python(vec![engine_path.to_string_lossy().to_string(), "--trending".into(), tracks_json]).await
 }
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_rekordbox_tracks, get_live_track, export_playlist])
+        .invoke_handler(tauri::generate_handler![get_rekordbox_tracks, get_live_track, export_playlist, get_track_view, get_trending])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

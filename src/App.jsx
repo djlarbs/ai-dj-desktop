@@ -1,4 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import './theme.css';
+import FilterChips from './components/FilterChips';
+import TrackList from './components/TrackList';
+import CratesBrowser from './components/CratesBrowser';
 
 const invokeCommand = async (cmd, args = {}) => {
   if (window.__TAURI__?.core?.invoke) {
@@ -16,6 +20,17 @@ export default function App() {
   const [error, setError] = useState(null);
   const [liveSync, setLiveSync] = useState(false);
   const [decks, setDecks] = useState([]);
+
+  // --- item 3: filter-chip view state (layered on top, doesn't touch fetchTracks/live poll below) ---
+  const [activeChip, setActiveChip] = useState(null);
+  const [viewTracks, setViewTracks] = useState([]);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [crates, setCrates] = useState([]);
+  const [currentFolderId, setCurrentFolderId] = useState(null);
+  const [openCrateName, setOpenCrateName] = useState(null);
+  const [trending, setTrending] = useState({});
+  const [trendingOn, setTrendingOn] = useState(false);
+  const [trendingAvailable, setTrendingAvailable] = useState(true);
 
   const fetchTracks = async () => {
     try {
@@ -76,60 +91,153 @@ export default function App() {
     };
   }, [liveSync]);
 
+  // --- item 3 handlers (new, additive) ---
+  const selectChip = async (chipId) => {
+    setActiveChip(chipId);
+    setOpenCrateName(null);
+    setCurrentFolderId(null);
+    if (!chipId) {
+      setViewTracks([]);
+      return;
+    }
+    setViewLoading(true);
+    try {
+      const res = await invokeCommand('get_track_view', { mode: chipId, crateId: null });
+      const data = JSON.parse(res);
+      if (chipId === 'crates') {
+        setCrates(data.crates || []);
+      } else {
+        setViewTracks(data.tracks || []);
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setViewLoading(false);
+    }
+  };
+
+  const openCrate = async (crate) => {
+    setViewLoading(true);
+    try {
+      const res = await invokeCommand('get_track_view', { mode: 'crates', crateId: crate.id });
+      const data = JSON.parse(res);
+      setViewTracks(data.tracks || []);
+      setOpenCrateName(crate.name);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setViewLoading(false);
+    }
+  };
+
+  const visibleTracks = activeChip ? viewTracks : tracks;
+  const showCratesBrowser = activeChip === 'crates' && !openCrateName;
+
+  // --- item 4: opt-in Spotify trending overlay for whatever's currently visible ---
+  const visibleNamesKey = visibleTracks.map((t) => t.full_name).join('|');
+
+  useEffect(() => {
+    if (!trendingOn || showCratesBrowser || visibleTracks.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await invokeCommand('get_trending', { tracksJson: JSON.stringify(visibleTracks) });
+        if (cancelled) return;
+        const data = JSON.parse(res);
+        setTrendingAvailable(data.available !== false);
+        setTrending(data.trending || {});
+      } catch (e) {
+        if (!cancelled) setTrendingAvailable(false);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trendingOn, visibleNamesKey, showCratesBrowser]);
+
   return (
-    <div style={{ padding: '24px', fontFamily: 'system-ui, sans-serif', background: '#121212', color: '#fff', minHeight: '100vh' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-        <h1 style={{ margin: 0, fontSize: '24px', fontWeight: '800' }}>SmartSet Studio</h1>
-        <div style={{ display: 'flex', gap: '10px' }}>
-          <button 
-            onClick={() => setLiveSync(!liveSync)} 
-            style={{ 
-              padding: '10px 16px', 
-              borderRadius: '6px', 
-              border: 'none', 
-              background: liveSync ? '#ff4d4d' : '#333', 
-              color: '#fff', 
-              fontWeight: 'bold', 
-              cursor: 'pointer' 
-            }}
+    <div className="app">
+      <div className="app-header">
+        <h1 className="app-title">SmartSet Studio</h1>
+        <div className="btn-row">
+          <button
+            onClick={() => setLiveSync(!liveSync)}
+            className={`btn btn-live${liveSync ? ' active' : ''}`}
           >
             {liveSync ? '🔴 Live Sync Active' : '⚪ Start Live Sync'}
           </button>
-          <button 
-            onClick={fetchTracks} 
-            style={{ padding: '10px 16px', borderRadius: '6px', border: 'none', background: '#007acc', color: '#fff', fontWeight: 'bold', cursor: 'pointer' }}
-          >
+          <button onClick={fetchTracks} className="btn">
             Sync Rekordbox Library
           </button>
         </div>
       </div>
 
       {liveSync && (
-        <div style={{ padding: '12px', background: '#1e1e1e', borderRadius: '6px', marginBottom: '20px', borderLeft: '4px solid #ff4d4d' }}>
+        <div className="now-playing">
           <strong>Now Playing (Live Log):</strong>
           {decks.length === 0 && ' Waiting for track playback in Rekordbox...'}
           {decks.map((d, i) => (
-            <div key={i}>Deck {i + 1}: {d.artist} - {d.title} ({d.bpm} BPM | {d.key})</div>
+            <div className="now-playing-deck" key={i}>
+              Deck {i + 1}: <strong>{d.artist} - {d.title}</strong> ({d.bpm} BPM | {d.key})
+            </div>
           ))}
         </div>
       )}
 
       {error && (
-        <div style={{ color: '#ff6b6b', background: '#2a1212', padding: '12px', borderRadius: '6px', marginBottom: '20px' }}>
+        <div className="error-banner">
           ⚠️ <strong>Access Notice:</strong> {error}
         </div>
       )}
 
-      <div style={{ background: '#1e1e1e', borderRadius: '8px', padding: '16px' }}>
-        <h2>Library Tracks ({tracks.length})</h2>
-        {tracks.length === 0 && !error && <p>Loading tracks...</p>}
-        <ul style={{ maxHeight: '400px', overflowY: 'auto', paddingLeft: '20px' }}>
-          {tracks.map((t, i) => (
-            <li key={t.id ?? `row-${i}`} style={{ marginBottom: '8px' }}>
-              <strong>{t.artist}</strong> - {t.title} <span style={{ opacity: 0.6 }}>({t.bpm} BPM | Key: {t.key})</span>
-            </li>
-          ))}
-        </ul>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+        <FilterChips active={activeChip} onSelect={selectChip} />
+        <button
+          className={`chip${trendingOn ? ' active' : ''}`}
+          style={{ flex: '0 0 auto', marginBottom: 10 }}
+          onClick={() => setTrendingOn(!trendingOn)}
+          title={trendingAvailable ? 'Spotify popularity overlay' : 'No Spotify credentials configured'}
+        >
+          🔥 Trending
+        </button>
+      </div>
+      {trendingOn && !trendingAvailable && (
+        <p style={{ color: '#8a8a8a', fontSize: 12, marginTop: -6, marginBottom: 10 }}>
+          No Spotify credentials found in ~/.smartset_studio/credentials.env
+        </p>
+      )}
+
+      <div className="track-panel">
+        <div className="track-panel-header">
+          <h2>
+            {openCrateName
+              ? openCrateName
+              : activeChip
+                ? `${activeChip} (${visibleTracks.length})`
+                : `Library Tracks (${tracks.length})`}
+          </h2>
+        </div>
+
+        {viewLoading && (
+          <p style={{ padding: '0 16px 14px', color: '#8a8a8a', fontSize: 13 }}>
+            Loading... (first click after a while can take ~10s while library metadata refreshes)
+          </p>
+        )}
+
+        {!viewLoading && showCratesBrowser && (
+          <CratesBrowser
+            crates={crates}
+            currentFolderId={currentFolderId}
+            onEnterFolder={setCurrentFolderId}
+            onOpenCrate={openCrate}
+          />
+        )}
+
+        {!viewLoading && !showCratesBrowser && (
+          <>
+            {visibleTracks.length === 0 && !error && <p style={{ padding: '0 16px 14px', color: '#8a8a8a', fontSize: 13 }}>Loading tracks...</p>}
+            <TrackList tracks={visibleTracks} trending={trendingOn ? trending : {}} />
+          </>
+        )}
       </div>
     </div>
   );

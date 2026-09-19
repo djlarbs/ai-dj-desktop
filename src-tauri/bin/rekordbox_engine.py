@@ -4,7 +4,12 @@ import re
 import sys
 import json
 import time
+import random
 import subprocess
+
+import harmonic_engine
+import library_extras
+import trending
 
 _CACHE_DIR = os.path.expanduser("~/.smartset_studio")
 _CACHE_PATH = os.path.join(_CACHE_DIR, "library_cache.json")
@@ -199,14 +204,9 @@ def get_live_payload():
     decks = state.get("decks", [])
 
     loaded_names = {f"{d['title']} - {d['artist']}" for d in decks}
-    recommendations = []
-    if decks:
-        target_bpm = sum(d["bpm"] for d in decks) / len(decks)
-        recommendations = [
-            t for t in library
-            if t["full_name"] not in loaded_names
-            and abs(t["bpm"] - target_bpm) <= 3.0
-        ][:5]
+    recommendations = harmonic_engine.recommend_for_decks(
+        decks, library, exclude_names=loaded_names, limit=8
+    )
 
     return {
         "success": True,
@@ -216,12 +216,75 @@ def get_live_payload():
     }
 
 
+def get_track_view(mode, crate_id=None):
+    """
+    Powers the filter-chip row (item 3): Harmonic Match / BPM Match / Fresh /
+    Curveball / Crates / Randomize. Purely additive - built on top of the
+    existing parse_library()/get_deck_state(), doesn't change either.
+    """
+    if mode == "crates":
+        if crate_id:
+            return {"success": True, "mode": mode, "tracks": library_extras.get_crate_tracks(crate_id)}
+        return {"success": True, "mode": mode, "crates": library_extras.list_crates()}
+
+    library = library_extras.enrich_tracks(parse_library())
+
+    if mode == "fresh":
+        tracks = sorted(library, key=lambda t: t.get("date_created") or "", reverse=True)
+        tracks.sort(key=lambda t: t.get("play_count", 0) or 0)
+        return {"success": True, "mode": mode, "tracks": tracks[:20]}
+
+    if mode == "random":
+        pool = list(library)
+        random.shuffle(pool)
+        return {"success": True, "mode": mode, "tracks": pool[:20]}
+
+    state = get_deck_state()
+    decks = state.get("decks", [])
+    loaded_names = {f"{d['title']} - {d['artist']}" for d in decks}
+
+    if mode == "harmonic":
+        tracks = harmonic_engine.recommend_for_decks(decks, library, exclude_names=loaded_names, limit=20)
+        return {"success": True, "mode": mode, "tracks": tracks, "deck_status": state.get("status")}
+
+    if mode == "bpm":
+        tracks = harmonic_engine.recommend_bpm_only(decks, library, exclude_names=loaded_names, limit=20)
+        return {"success": True, "mode": mode, "tracks": tracks, "deck_status": state.get("status")}
+
+    if mode == "curveball":
+        tracks = harmonic_engine.curveball_pick(decks, library, exclude_names=loaded_names, count=8)
+        return {"success": True, "mode": mode, "tracks": tracks, "deck_status": state.get("status")}
+
+    return {"success": False, "error": f"unknown mode: {mode}"}
+
+
+def get_trending_for(tracks_json):
+    """
+    Opt-in, supplementary Spotify popularity lookup for a small track list
+    (whatever's currently on screen) - separate from get_track_view so a
+    slow/absent network call never blocks the harmonic/BPM engine.
+    """
+    try:
+        tracks = json.loads(tracks_json)
+    except Exception:
+        return {"success": False, "error": "invalid tracks payload"}
+    if not trending.has_spotify_credentials():
+        return {"success": True, "available": False, "trending": {}}
+    return {"success": True, "available": True, "trending": trending.get_trending(tracks)}
+
+
 if __name__ == "__main__":
     try:
         if len(sys.argv) > 1 and sys.argv[1] == "--discover":
             discover_ui()
         elif len(sys.argv) > 1 and sys.argv[1] == "--live":
             print(json.dumps(get_live_payload()))
+        elif len(sys.argv) > 1 and sys.argv[1] == "--view":
+            view_mode = sys.argv[2] if len(sys.argv) > 2 else "harmonic"
+            view_crate_id = sys.argv[3] if len(sys.argv) > 3 else None
+            print(json.dumps(get_track_view(view_mode, view_crate_id)))
+        elif len(sys.argv) > 1 and sys.argv[1] == "--trending":
+            print(json.dumps(get_trending_for(sys.argv[2] if len(sys.argv) > 2 else "[]")))
         else:
             print(json.dumps({"success": True, "tracks": parse_library(force_refresh=True)}))
     except Exception as e:
