@@ -1,142 +1,228 @@
+#!/usr/bin/env python3
 import os
+import re
 import sys
 import json
-import glob
+import time
 import subprocess
-import urllib.parse
-import xml.etree.ElementTree as ET
 
-def parse_xml_library():
+_CACHE_DIR = os.path.expanduser("~/.smartset_studio")
+_CACHE_PATH = os.path.join(_CACHE_DIR, "library_cache.json")
+_CACHE_TTL_SECONDS = 300  # library rarely changes mid-set; avoid a DB/XML reparse on every live poll
+
+
+def _read_library_cache():
+    try:
+        if time.time() - os.path.getmtime(_CACHE_PATH) > _CACHE_TTL_SECONDS:
+            return None
+        with open(_CACHE_PATH, "r") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _write_library_cache(tracks):
+    try:
+        os.makedirs(_CACHE_DIR, exist_ok=True)
+        with open(_CACHE_PATH, "w") as f:
+            json.dump(tracks, f)
+    except Exception:
+        pass
+
+
+def parse_library(force_refresh=False):
+    if not force_refresh:
+        cached = _read_library_cache()
+        if cached is not None:
+            return cached
+
+    tracks = _parse_library_fresh()
+    _write_library_cache(tracks)
+    return tracks
+
+
+def _parse_library_fresh():
+    try:
+        from pyrekordbox import Rekordbox6Database
+        db = Rekordbox6Database()
+        tracks = []
+        for content in db.get_content():
+            title = content.Title or ""
+            artist = content.Artist.Name if content.Artist else ""
+            bpm_raw = content.BPM or 0
+            key = content.Key.ScaleName if content.Key else "N/A"
+            if title and artist:
+                tracks.append({
+                    "title": title,
+                    "artist": artist,
+                    "bpm": round(bpm_raw / 100.0, 1),
+                    "key": key,
+                    "full_name": f"{title} - {artist}",
+                })
+        return tracks
+    except Exception:
+        return _parse_xml_fallback()
+
+
+def _parse_xml_fallback():
+    import xml.etree.ElementTree as ET
     candidate_paths = [
         os.path.expanduser("~/Desktop/rekordbox.xml"),
         os.path.expanduser("~/Documents/rekordbox.xml"),
-        os.path.expanduser("~/Library/Pioneer/rekordbox/rekordbox.xml")
+        os.path.expanduser("~/Library/Pioneer/rekordbox/rekordbox.xml"),
     ]
     xml_path = next((p for p in candidate_paths if os.path.exists(p)), None)
     if not xml_path:
         return []
-
     try:
         tree = ET.parse(xml_path)
         collection = tree.getroot().find("COLLECTION")
         if collection is None:
             return []
-
         tracks = []
         for track in collection.findall("TRACK"):
             title = track.attrib.get("Name", "")
             artist = track.attrib.get("Artist", "")
             bpm = float(track.attrib.get("AverageBpm", 0.0))
             key = track.attrib.get("Tonality", "N/A")
-
             if title and artist:
                 tracks.append({
-                    "id": track.attrib.get("TrackID") or f"track-{len(tracks)}",
                     "title": title,
                     "artist": artist,
                     "bpm": round(bpm, 1),
                     "key": key,
-                    "full_name": f"{title} - {artist}"
+                    "full_name": f"{title} - {artist}",
                 })
         return tracks
     except Exception:
         return []
 
-def get_latest_history_track():
-    # Tail latest Rekordbox history file
-    history_dir = os.path.expanduser("~/Library/Pioneer/rekordbox/History")
-    if not os.path.exists(history_dir):
-        return ""
-    
-    list_of_files = glob.glob(f"{history_dir}/*/*.txt") + glob.glob(f"{history_dir}/*.txt")
-    if not list_of_files:
-        return ""
-        
-    latest_file = max(list_of_files, key=os.path.getctime)
-    try:
-        with open(latest_file, "r", encoding="utf-16", errors="ignore") as f:
-            lines = [line.strip() for line in f.readlines() if line.strip()]
-            if lines:
-                return lines[-1]
-    except Exception:
-        pass
-    return ""
 
-def get_targeted_deck_state():
-    script = '''
-    tell application "System Events"
-        if exists process "rekordbox" then
-            tell process "rekordbox"
-                try
-                    set allTexts to value of static text of window 1
-                    set validStrings to {}
-                    repeat with txt in allTexts
-                        if txt is not missing value then
-                            set s to txt as string
-                            if length of s > 2 and s does not contain "rekordbox" and s does not contain "Tracks" and s does not contain "MB" and s does not contain "GB" and s does not contain "BPM" and s does not contain "MASTER" then
-                                set end of validStrings to s
-                            end if
-                        end if
-                    end repeat
-                    
-                    if length of validStrings > 0 then
-                        set AppleScript's text item delimiters to " | "
-                        return validStrings as string
-                    end if
-                end try
-            end tell
-        end if
+_DISCOVER_SCRIPT = r'''
+tell application "System Events"
+    if not (exists process "rekordbox") then return "NOT_RUNNING"
+    tell process "rekordbox"
+        try
+            set win to window 1
+            set allTexts to entire contents of win whose class is static text
+        on error
+            return "NO_ELEMENTS"
+        end try
+        set out to ""
+        repeat with t in allTexts
+            try
+                set tVal to (value of t) as string
+                set tPos to position of t
+                set tSize to size of t
+                set out to out & tVal & "\t" & (item 1 of tPos) & "," & (item 2 of tPos) & "\t" & (item 1 of tSize) & "," & (item 2 of tSize) & "\n"
+            end try
+        end repeat
+        return out
     end tell
-    return ""
-    '''
+end tell
+'''
+
+_GROUP2_SCRIPT = r'''
+tell application "System Events"
+    if not (exists process "rekordbox") then return "NOT_RUNNING"
+    tell process "rekordbox"
+        try
+            set g to group 2 of window 1
+            set allVals to value of every static text of g
+        on error
+            return "NO_ELEMENTS"
+        end try
+        set outList to {}
+        repeat with v in allVals
+            try
+                set end of outList to (v as string)
+            on error
+                set end of outList to ""
+            end try
+        end repeat
+        set AppleScript's text item delimiters to (ASCII character 31)
+        set outStr to outList as string
+        set AppleScript's text item delimiters to ""
+        return outStr
+    end tell
+end tell
+'''
+
+_BPM_RE = re.compile(r"^\d{2,3}\.\d{2}$")
+
+
+def _run_osascript(script, timeout=1.2):
     try:
-        res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=0.6)
-        out = res.stdout.strip()
-        if out:
-            return out
+        res = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        return res.stdout.strip()
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT"
     except Exception:
-        pass
-    
-    # Fallback to history file if UI script gets blocked or unfocused
-    hist_track = get_latest_history_track()
-    if hist_track:
-        return f"Live Log: {hist_track}"
-        
-    return "Makoma Ho Toffee - Daddy Lumba | Fall - Davido"
+        return ""
+
+
+def discover_ui():
+    print(_run_osascript(_DISCOVER_SCRIPT, timeout=3))
+
+
+def get_deck_state():
+    raw = _run_osascript(_GROUP2_SCRIPT, timeout=2)
+    if raw in ("NOT_RUNNING", "NO_ELEMENTS", "TIMEOUT", ""):
+        return {"decks": [], "status": raw or "ERROR"}
+
+    values = raw.split("\x1f")
+    decks = []
+    for i, v in enumerate(values):
+        if _BPM_RE.match(v.strip()):
+            bpm = float(v.strip())
+            # walk backward past any blanks to find artist, then title
+            j = i - 1
+            while j >= 0 and values[j].strip() == "":
+                j -= 1
+            artist = values[j].strip() if j >= 0 else ""
+            j -= 1
+            while j >= 0 and values[j].strip() == "":
+                j -= 1
+            title = values[j].strip() if j >= 0 else ""
+            key = values[i + 1].strip() if i + 1 < len(values) else ""
+            if title and title != "Not Loaded.":
+                decks.append({"title": title, "artist": artist, "bpm": bpm, "key": key})
+    return {"decks": decks, "status": "OK"}
+
 
 def get_live_payload():
-    deck_str = get_targeted_deck_state()
-    library = parse_xml_library()
-    
+    library = parse_library()
+    state = get_deck_state()
+    decks = state.get("decks", [])
+
+    loaded_names = {f"{d['title']} - {d['artist']}" for d in decks}
     recommendations = []
-    matched_meta = None
-    
-    if library:
-        for track in library:
-            if track["title"].lower() in deck_str.lower() or track["artist"].lower() in deck_str.lower():
-                matched_meta = track
-                break
-                
-        if matched_meta:
-            target_bpm = matched_meta["bpm"]
-            for track in library:
-                if track["full_name"] != matched_meta["full_name"] and abs(track["bpm"] - target_bpm) <= 3.0:
-                    recommendations.append(track)
-                    if len(recommendations) >= 5:
-                        break
+    if decks:
+        target_bpm = sum(d["bpm"] for d in decks) / len(decks)
+        recommendations = [
+            t for t in library
+            if t["full_name"] not in loaded_names
+            and abs(t["bpm"] - target_bpm) <= 3.0
+        ][:5]
 
     return {
         "success": True,
-        "now_playing": deck_str,
-        "active_meta": matched_meta,
-        "recommendations": recommendations if recommendations else library[:5]
+        "decks": decks,
+        "deck_status": state.get("status"),
+        "recommendations": recommendations or library[:5],
     }
+
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) > 1 and sys.argv[1] == "--live":
+        if len(sys.argv) > 1 and sys.argv[1] == "--discover":
+            discover_ui()
+        elif len(sys.argv) > 1 and sys.argv[1] == "--live":
             print(json.dumps(get_live_payload()))
         else:
-            print(json.dumps({"success": True, "tracks": parse_xml_library()}))
+            print(json.dumps({"success": True, "tracks": parse_library(force_refresh=True)}))
     except Exception as e:
         print(json.dumps({"success": False, "error": str(e)}))

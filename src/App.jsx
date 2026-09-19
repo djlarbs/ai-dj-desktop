@@ -15,7 +15,7 @@ export default function App() {
   const [tracks, setTracks] = useState([]);
   const [error, setError] = useState(null);
   const [liveSync, setLiveSync] = useState(false);
-  const [nowPlaying, setNowPlaying] = useState(null);
+  const [decks, setDecks] = useState([]);
 
   const fetchTracks = async () => {
     try {
@@ -37,26 +37,43 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let interval = null;
-    if (liveSync) {
-      interval = setInterval(async () => {
-        try {
-          const res = await invokeCommand('get_live_track');
-          const data = JSON.parse(res);
-          if (data.success && data.now_playing) {
-            setNowPlaying(data.now_playing);
-            setError(null);
-          } else if (data.error) {
-            setError(data.error);
-          }
-        } catch (e) {
+    if (!liveSync) return;
+
+    let cancelled = false;
+    let timeoutId = null;
+    let missCount = 0;
+
+    const poll = async () => {
+      try {
+        const res = await invokeCommand('get_live_track');
+        if (cancelled) return;
+        const data = JSON.parse(res);
+        if (data.success && data.decks && data.decks.length > 0) {
+          missCount = 0;
+          setDecks(data.decks);
+          setError(null);
+        } else if (data.error) {
+          setError(data.error);
+        } else {
+          // success but no deck detected (e.g. transient AppleScript miss) -
+          // don't leave stale tracks on screen indefinitely
+          missCount += 1;
+          if (missCount >= 3) setDecks([]);
+        }
+      } catch (e) {
+        if (!cancelled) {
           setError("Permission denied reading Rekordbox session. Grant Full Disk Access in macOS Privacy Settings.");
         }
-      }, 2000);
-    } else {
-      clearInterval(interval);
-    }
-    return () => clearInterval(interval);
+      } finally {
+        if (!cancelled) timeoutId = setTimeout(poll, 2000);
+      }
+    };
+
+    timeoutId = setTimeout(poll, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+    };
   }, [liveSync]);
 
   return (
@@ -89,7 +106,11 @@ export default function App() {
 
       {liveSync && (
         <div style={{ padding: '12px', background: '#1e1e1e', borderRadius: '6px', marginBottom: '20px', borderLeft: '4px solid #ff4d4d' }}>
-          <strong>Now Playing (Live Log):</strong> {nowPlaying || 'Waiting for track playback in Rekordbox...'}
+          <strong>Now Playing (Live Log):</strong>
+          {decks.length === 0 && ' Waiting for track playback in Rekordbox...'}
+          {decks.map((d, i) => (
+            <div key={i}>Deck {i + 1}: {d.artist} - {d.title} ({d.bpm} BPM | {d.key})</div>
+          ))}
         </div>
       )}
 
