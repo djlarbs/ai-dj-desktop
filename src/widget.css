@@ -1,5 +1,7 @@
-/* Scoped to the floating widget window only - never imported by App.jsx,
-   so this can't collide with or override anything in theme.css. */
+/* Scoped to the floating widget window. theme.css is also imported (see
+   FloatingWidget.jsx) specifically so the expanded panel's track list,
+   chips, and Now Playing typography are byte-for-byte the same as the main
+   app - only the widget-specific layout/positioning lives here. */
 
 html, body {
   margin: 0;
@@ -52,37 +54,53 @@ html, body {
   -webkit-user-drag: none;
 }
 
+/* Sized via inline style (expandedSize state) so the resize handle can
+   grow/shrink it smoothly. Two-tier translucency: a moderate see-through
+   level while just expanded, dropping further once the cursor is
+   confirmed over the panel content itself (panel-hovered), so Rekordbox
+   stays visible underneath while actively reading the widget. */
 .widget-panel {
   position: absolute;
   top: 0;
   left: 0;
-  width: 320px;
-  height: 440px;
-  background: rgba(10, 10, 10, 0.94);
+  /* background-color driven by inline style (panelHovered state) - see
+     FloatingWidget.jsx - for the two-tier translucency effect */
   border-radius: 16px;
-  padding: 16px 16px 12px 90px;
   box-sizing: border-box;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
-  color: #f2f2f2;
   display: flex;
   flex-direction: column;
-  gap: 10px;
   overflow: hidden;
   z-index: 1;
+  transition: background-color 0.15s ease;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 
 .widget-panel-header {
+  flex: 0 0 auto;
   display: flex;
-  justify-content: space-between;
   align-items: center;
   font-size: 13px;
-  font-weight: 700;
+}
+
+.widget-panel-header-spacer {
+  flex: 0 0 auto;
+  width: 28px;
+}
+
+.widget-panel-title {
+  flex: 1 1 auto;
+  text-align: center;
+  font-weight: 800;
+  color: var(--text, #f2f2f2);
 }
 
 .widget-restore-btn {
+  flex: 0 0 auto;
   background: transparent;
-  border: 1px solid #3a3a3a;
-  color: #f2f2f2;
+  border: 1px solid var(--border, #262626);
+  color: var(--text, #f2f2f2);
   border-radius: 6px;
   padding: 2px 8px;
   cursor: pointer;
@@ -90,69 +108,83 @@ html, body {
 }
 
 .widget-now-playing {
-  font-size: 12px;
-  color: #ddd;
-}
-
-.widget-deck {
-  margin-bottom: 4px;
-}
-
-.widget-deck-meta {
-  color: #8a8a8a;
-}
-
-.widget-modes {
-  display: flex;
-  gap: 6px;
-}
-
-.widget-mode-btn {
-  flex: 1 1 auto;
-  padding: 5px 0;
-  border-radius: 999px;
-  border: 1px solid #262626;
-  background: #141414;
-  color: #8a8a8a;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.widget-mode-btn.active {
-  background: #e01b3d;
-  border-color: #e01b3d;
-  color: #fff;
-}
-
-.widget-track-list {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.widget-track-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 0;
-  border-bottom: 1px solid #1f1f1f;
-  font-size: 11.5px;
-}
-
-.widget-track-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.widget-track-meta {
-  color: #8a8a8a;
   flex: 0 0 auto;
 }
 
-.widget-empty {
-  color: #8a8a8a;
-  font-size: 11.5px;
-  font-style: italic;
+.widget-deck-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.widget-deck-row .key-dot {
+  flex: 0 0 auto;
+}
+
+.widget-deck-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.widget-deck-row .now-playing-track-meta {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+}
+
+/* .chip-row already provides horizontal-scroll overflow handling
+   (matches the main app) - all 7 chips are reachable that way rather
+   than being silently clipped. */
+.widget-controls {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.widget-controls .chip-row {
+  margin-bottom: 0;
+}
+
+.widget-controls .limit-row {
+  margin-bottom: 0;
+}
+
+/* Explicit height (React state, computed from expandedSize + the actual
+   rendered height of the sections above it) rather than pure flex-fill of
+   the real native window's current size - the async resize_widget_window
+   call can briefly lag behind what the CSS assumes during a resize or
+   hover-expand, which was starving the list of real space to size against. */
+.widget-track-area {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.widget-track-empty {
+  flex: 0 0 auto;
+  padding: 0 4px;
+}
+
+.widget-resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  z-index: 3;
+}
+
+.widget-resize-handle::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-dim, #8a8a8a);
+  border-bottom: 2px solid var(--text-dim, #8a8a8a);
+  opacity: 0.6;
 }

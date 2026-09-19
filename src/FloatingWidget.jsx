@@ -1,21 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import './theme.css';
 import './widget.css';
+import FilterChips from './components/FilterChips';
+import TrackList from './components/TrackList';
+import CratesBrowser from './components/CratesBrowser';
+import ResultLimitControl from './components/ResultLimitControl';
+import { camelotColor } from './lib/camelot';
 
 // Standalone window/entry point (see main.tsx) - deliberately does not
 // import or share any state with App.jsx. It makes its own independent
-// calls to the same existing backend commands (get_live_track,
-// get_track_view) rather than touching the main window's polling/state at
-// all, so nothing here can affect the main app's already-working behavior.
+// calls to the same existing backend commands rather than touching the
+// main window's polling/state at all, so nothing here can affect the main
+// app's already-working behavior.
+//
+// Imports theme.css (in addition to widget.css) so the expanded panel can
+// reuse FilterChips/TrackList/CratesBrowser/ResultLimitControl and the
+// .chip styling byte-for-byte identical to the main app.
 
-const MODES = [
-  { id: 'harmonic', label: 'Harmonic' },
-  { id: 'bpm', label: 'BPM' },
-  { id: 'fresh', label: 'Fresh' },
-];
+const REPEAT_SENSITIVE_MODES = ['fresh', 'curveball', 'random'];
+const WIDGET_LIMIT_OPTIONS = [10, 20, 30];
 
 const COLLAPSED_SIZE = { width: 72, height: 72 };
-const EXPANDED_SIZE = { width: 320, height: 440 };
-const WIDGET_LIMIT = 8;
+const DEFAULT_EXPANDED_SIZE = { width: 340, height: 460 };
+const RESIZE_MIN = { width: 280, height: 340 };
+const RESIZE_MAX = { width: 680, height: 860 };
 
 const invokeCommand = async (cmd, args = {}) => {
   if (window.__TAURI__?.core?.invoke) {
@@ -24,12 +32,30 @@ const invokeCommand = async (cmd, args = {}) => {
   throw new Error('Tauri API not detected.');
 };
 
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
 export default function FloatingWidget() {
   const [expanded, setExpanded] = useState(false);
+  const [panelHovered, setPanelHovered] = useState(false);
   const [decks, setDecks] = useState([]);
-  const [mode, setMode] = useState('harmonic');
+  const [activeChip, setActiveChip] = useState('harmonic');
   const [tracks, setTracks] = useState([]);
+  const [crates, setCrates] = useState([]);
+  const [currentFolderId, setCurrentFolderId] = useState(null);
+  const [openCrateId, setOpenCrateId] = useState(null);
+  const [openCrateName, setOpenCrateName] = useState(null);
+  const [trending, setTrending] = useState({});
+  const [trendingOn, setTrendingOn] = useState(false);
+  const [resultLimit, setResultLimit] = useState(10);
+  const [expandedSize, setExpandedSize] = useState(DEFAULT_EXPANDED_SIZE);
+  const [trackAreaHeight, setTrackAreaHeight] = useState(160);
+
   const busyRef = useRef(false);
+  const recentRef = useRef(new Set());
+  const resizingRef = useRef(null);
+  const headerRef = useRef(null);
+  const nowPlayingRef = useRef(null);
+  const controlsRef = useRef(null);
 
   const resize = (w, h) => {
     invokeCommand('resize_widget_window', { width: w, height: h }).catch(() => {});
@@ -37,12 +63,112 @@ export default function FloatingWidget() {
 
   const handleEnter = () => {
     setExpanded(true);
-    resize(EXPANDED_SIZE.width, EXPANDED_SIZE.height);
+    resize(expandedSize.width, expandedSize.height);
   };
 
   const handleLeave = () => {
     setExpanded(false);
+    setPanelHovered(false);
     resize(COLLAPSED_SIZE.width, COLLAPSED_SIZE.height);
+  };
+
+  // Custom resize handle for the EXPANDED panel only - unchanged from the
+  // previous fix, not touched by this UI pass.
+  const handleResizeMouseDown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    resizingRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      startWidth: expandedSize.width,
+      startHeight: expandedSize.height,
+    };
+    window.addEventListener('mousemove', handleResizeMouseMove);
+    window.addEventListener('mouseup', handleResizeMouseUp);
+  };
+
+  const handleResizeMouseMove = (e) => {
+    const r = resizingRef.current;
+    if (!r) return;
+    const width = clamp(r.startWidth + (e.clientX - r.startX), RESIZE_MIN.width, RESIZE_MAX.width);
+    const height = clamp(r.startHeight + (e.clientY - r.startY), RESIZE_MIN.height, RESIZE_MAX.height);
+    setExpandedSize({ width, height });
+    resize(width, height);
+  };
+
+  const handleResizeMouseUp = () => {
+    resizingRef.current = null;
+    window.removeEventListener('mousemove', handleResizeMouseMove);
+    window.removeEventListener('mouseup', handleResizeMouseUp);
+  };
+
+  useEffect(() => () => {
+    window.removeEventListener('mousemove', handleResizeMouseMove);
+    window.removeEventListener('mouseup', handleResizeMouseUp);
+  }, []);
+
+  // Explicit, React-state-driven height for the track list area instead of
+  // relying solely on flex-fill of the actual native window's current
+  // size - the native resize_widget_window call is async, so during a
+  // resize/hover-expand the real viewport can briefly lag behind what the
+  // CSS assumes, starving TrackList's own ResizeObserver of real space to
+  // measure. Computing it from expandedSize (always instantly correct)
+  // and the other sections' actual rendered heights keeps it reliable.
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    const used =
+      (headerRef.current?.offsetHeight || 0) +
+      (nowPlayingRef.current?.offsetHeight || 0) +
+      (controlsRef.current?.offsetHeight || 0) +
+      32; // panel vertical padding + gaps
+    setTrackAreaHeight(Math.max(100, expandedSize.height - used));
+  }, [expanded, expandedSize, decks, activeChip, openCrateName]);
+
+  const buildExclude = (chipId) => {
+    const set = REPEAT_SENSITIVE_MODES.includes(chipId) ? new Set(recentRef.current) : new Set();
+    return Array.from(set);
+  };
+
+  const selectChip = async (chipId) => {
+    if (busyRef.current || !chipId) return;
+    setActiveChip(chipId);
+    setOpenCrateId(null);
+    setOpenCrateName(null);
+    setCurrentFolderId(null);
+    busyRef.current = true;
+    try {
+      const args = { mode: chipId, crateId: null, limit: resultLimit, exclude: buildExclude(chipId) };
+      const res = await invokeCommand('get_track_view', args);
+      const data = JSON.parse(res);
+      if (chipId === 'crates') {
+        setCrates(data.crates || []);
+      } else {
+        setTracks(data.tracks || []);
+        if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
+          (data.tracks || []).forEach((t) => t.full_name && recentRef.current.add(t.full_name));
+        }
+      }
+    } catch {
+      // widget stays quiet on errors - main window already surfaces them
+    } finally {
+      busyRef.current = false;
+    }
+  };
+
+  const openCrate = async (crate) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    try {
+      const res = await invokeCommand('get_track_view', { mode: 'crates', crateId: crate.id, limit: resultLimit, exclude: [] });
+      const data = JSON.parse(res);
+      setTracks(data.tracks || []);
+      setOpenCrateId(crate.id);
+      setOpenCrateName(crate.name);
+    } catch {
+      // ignore
+    } finally {
+      busyRef.current = false;
+    }
   };
 
   // Own lightweight polling, only while actually expanded/visible.
@@ -57,37 +183,62 @@ export default function FloatingWidget() {
         const data = JSON.parse(res);
         if (data.success && data.decks) setDecks(data.decks);
       } catch {
-        // stay quiet in the widget - the main window already surfaces errors
-      }
-    };
-
-    const fetchTracks = async () => {
-      if (busyRef.current) return;
-      busyRef.current = true;
-      try {
-        const res = await invokeCommand('get_track_view', { mode, crateId: null, limit: WIDGET_LIMIT });
-        if (cancelled) return;
-        const data = JSON.parse(res);
-        if (data.success) setTracks(data.tracks || []);
-      } catch {
         // ignore
-      } finally {
-        busyRef.current = false;
       }
     };
 
     poll();
-    fetchTracks();
+    if (activeChip && !openCrateName) selectChip(activeChip);
     const interval = setInterval(poll, 2000);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [expanded, mode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expanded]);
+
+  // Re-fetch when the display-count control changes.
+  useEffect(() => {
+    if (!expanded) return;
+    if (openCrateId) {
+      openCrate({ id: openCrateId, name: openCrateName });
+    } else if (activeChip && activeChip !== 'crates') {
+      selectChip(activeChip);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resultLimit]);
+
+  // Opt-in trending overlay for whatever's currently visible, same pattern
+  // as the main app.
+  useEffect(() => {
+    if (!trendingOn || tracks.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await invokeCommand('get_trending', { tracksJson: JSON.stringify(tracks) });
+        if (cancelled) return;
+        const data = JSON.parse(res);
+        setTrending(data.trending || {});
+      } catch {
+        // ignore
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [trendingOn, tracks]);
 
   const handleRestore = () => {
     invokeCommand('restore_main_window').catch(() => {});
   };
+
+  const showCratesBrowser = activeChip === 'crates' && !openCrateName;
+  const sizeScale = clamp(
+    Math.min(expandedSize.width / DEFAULT_EXPANDED_SIZE.width, expandedSize.height / DEFAULT_EXPANDED_SIZE.height),
+    1,
+    1.8
+  );
+  const panelGap = Math.round(10 * sizeScale);
+  const panelPadV = Math.round(16 * sizeScale);
+  const panelPadRight = Math.round(14 * sizeScale);
 
   return (
     <div
@@ -100,46 +251,78 @@ export default function FloatingWidget() {
       </div>
 
       {expanded && (
-        <div className="widget-panel">
-          <div className="widget-panel-header">
-            <span>SmartSet Studio</span>
+        <div
+          className="widget-panel"
+          style={{
+            width: expandedSize.width,
+            height: expandedSize.height,
+            backgroundColor: panelHovered ? 'rgba(10, 10, 10, 0.5)' : 'rgba(10, 10, 10, 0.72)',
+            gap: panelGap,
+            padding: `${panelPadV}px ${panelPadRight}px ${Math.round(10 * sizeScale)}px 90px`,
+          }}
+          onMouseEnter={() => setPanelHovered(true)}
+          onMouseLeave={() => setPanelHovered(false)}
+        >
+          <div className="widget-panel-header" ref={headerRef}>
+            <span className="widget-panel-header-spacer" />
+            <span className="widget-panel-title">SmartSet Studio</span>
             <button className="widget-restore-btn" onClick={handleRestore} title="Open full window">
               ⤢
             </button>
           </div>
 
-          <div className="widget-now-playing">
-            {decks.length === 0 && <div className="widget-empty">No track detected</div>}
-            {decks.map((d, i) => (
-              <div className="widget-deck" key={i}>
-                <strong>{d.title}</strong>
-                <span> - {d.artist}</span>
-                <span className="widget-deck-meta"> {d.bpm} BPM | {d.key}</span>
-              </div>
-            ))}
+          <div className="widget-now-playing" ref={nowPlayingRef}>
+            {decks.length === 0 && <div className="now-playing-empty">No track detected</div>}
+            {decks.map((d, i) => {
+              const color = camelotColor(d.key, d.rating).css;
+              return (
+                <div className="widget-deck-row" key={i}>
+                  <span className="key-dot" style={{ background: color }} />
+                  <div className="widget-deck-info">
+                    <div className="now-playing-track-title">{d.title}</div>
+                    <div className="now-playing-track-artist">{d.artist}</div>
+                  </div>
+                  <div className="now-playing-track-meta">
+                    <span className="bpm">{d.bpm} BPM</span> {d.key}
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
-          <div className="widget-modes">
-            {MODES.map((m) => (
+          <div className="widget-controls" ref={controlsRef}>
+            <FilterChips active={activeChip} onSelect={selectChip}>
               <button
-                key={m.id}
-                className={`widget-mode-btn${mode === m.id ? ' active' : ''}`}
-                onClick={() => setMode(m.id)}
+                className={`chip${trendingOn ? ' active' : ''}`}
+                onClick={() => setTrendingOn(!trendingOn)}
+                title="Spotify popularity overlay"
               >
-                {m.label}
+                <span className="chip-icon">🔥</span> Trending
               </button>
-            ))}
+            </FilterChips>
+            {!showCratesBrowser && (
+              <ResultLimitControl value={resultLimit} onChange={setResultLimit} options={WIDGET_LIMIT_OPTIONS} />
+            )}
           </div>
 
-          <div className="widget-track-list">
-            {tracks.map((t, i) => (
-              <div className="widget-track-row" key={t.full_name || i}>
-                <div className="widget-track-title">{t.title}</div>
-                <div className="widget-track-meta">{t.bpm} | {t.key}</div>
-              </div>
-            ))}
-            {tracks.length === 0 && <div className="widget-empty">No suggestions yet</div>}
+          <div className="widget-track-area" style={{ height: trackAreaHeight }}>
+            {showCratesBrowser && (
+              <CratesBrowser
+                crates={crates}
+                currentFolderId={currentFolderId}
+                onEnterFolder={setCurrentFolderId}
+                onOpenCrate={openCrate}
+              />
+            )}
+            {!showCratesBrowser && (
+              <>
+                <TrackList tracks={tracks} trending={trendingOn ? trending : {}} />
+                {tracks.length === 0 && <div className="now-playing-empty widget-track-empty">No suggestions yet</div>}
+              </>
+            )}
           </div>
+
+          <div className="widget-resize-handle" onMouseDown={handleResizeMouseDown} title="Drag to resize" />
         </div>
       )}
     </div>
