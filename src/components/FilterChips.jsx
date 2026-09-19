@@ -7,7 +7,7 @@ const CHIPS = [
   { id: 'random', label: 'Randomize' },
 ];
 
-export default function FilterChips({ active, onSelect }) {
+export default function FilterChips({ active, onSelect, children }) {
   return (
     <div className="chip-row">
       {CHIPS.map((c) => (
@@ -19,6 +19,7 @@ export default function FilterChips({ active, onSelect }) {
           {c.label}
         </button>
       ))}
+      {children}
     </div>
   );
 }

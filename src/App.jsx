@@ -3,6 +3,7 @@ import './theme.css';
 import FilterChips from './components/FilterChips';
 import TrackList from './components/TrackList';
 import CratesBrowser from './components/CratesBrowser';
+import { camelotColor } from './lib/camelot';
 
 const invokeCommand = async (cmd, args = {}) => {
   if (window.__TAURI__?.core?.invoke) {
@@ -188,13 +189,31 @@ export default function App() {
 
       {liveSync && (
         <div className="now-playing">
-          <strong>Now Playing (Live Log):</strong>
-          {decks.length === 0 && ' Waiting for track playback in Rekordbox...'}
-          {decks.map((d, i) => (
-            <div className="now-playing-deck" key={i}>
-              Deck {i + 1}: <strong>{d.artist} - {d.title}</strong> ({d.bpm} BPM | {d.key})
-            </div>
-          ))}
+          <div className="now-playing-title">Now Playing Live</div>
+          <div className="now-playing-decks">
+            {[0, 1].map((i) => {
+              const d = decks[i];
+              const color = d ? camelotColor(d.key, d.rating).css : null;
+              return (
+                <div className="now-playing-col" key={i} style={d ? { borderTopColor: color } : undefined}>
+                  <div className="now-playing-label">Deck {i + 1}</div>
+                  {d ? (
+                    <div className="now-playing-track">
+                      <div className="now-playing-track-title">{d.title}</div>
+                      <div className="now-playing-track-artist">{d.artist}</div>
+                      <div className="now-playing-track-meta">
+                        <span className="bpm">{d.bpm} BPM</span>
+                        <span className="key-dot" style={{ background: color }} />
+                        {d.key}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="now-playing-empty">Waiting for track...</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -204,17 +223,15 @@ export default function App() {
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-        <FilterChips active={activeChip} onSelect={selectChip} />
+      <FilterChips active={activeChip} onSelect={selectChip}>
         <button
           className={`chip${trendingOn ? ' active' : ''}`}
-          style={{ flex: '0 0 auto', marginBottom: 10 }}
           onClick={() => setTrendingOn(!trendingOn)}
           title={trendingAvailable ? 'Spotify popularity overlay' : 'No Spotify credentials configured'}
         >
-          🔥 Trending
+          <span className="chip-icon">🔥</span> Trending
         </button>
-      </div>
+      </FilterChips>
       {trendingOn && !trendingAvailable && (
         <p style={{ color: '#8a8a8a', fontSize: 12, marginTop: -6, marginBottom: 10 }}>
           No Spotify credentials found in ~/.smartset_studio/credentials.env
