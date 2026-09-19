@@ -3,7 +3,11 @@ import './theme.css';
 import FilterChips from './components/FilterChips';
 import TrackList from './components/TrackList';
 import CratesBrowser from './components/CratesBrowser';
+import ResultLimitControl from './components/ResultLimitControl';
 import { camelotColor } from './lib/camelot';
+
+const REFRESHABLE_MODES = ['harmonic', 'bpm', 'fresh', 'curveball', 'random'];
+const REPEAT_SENSITIVE_MODES = ['fresh', 'curveball', 'random'];
 
 const invokeCommand = async (cmd, args = {}) => {
   if (window.__TAURI__?.core?.invoke) {
@@ -29,6 +33,8 @@ export default function App() {
   const [crates, setCrates] = useState([]);
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [openCrateName, setOpenCrateName] = useState(null);
+  const [openCrateId, setOpenCrateId] = useState(null);
+  const [resultLimit, setResultLimit] = useState(20);
   const [trending, setTrending] = useState({});
   const [trendingOn, setTrendingOn] = useState(false);
   const [trendingAvailable, setTrendingAvailable] = useState(true);
@@ -37,6 +43,12 @@ export default function App() {
   // sync button, crates) with no guard were spawning multiple concurrent
   // full-library DB scans, pegging CPU and racing on the same cache files.
   const busyRef = useRef(false);
+
+  // Session-level "already suggested/played" tracker for the variety modes
+  // (fresh/curveball/random) so they don't keep resurfacing the same picks,
+  // and the last-seen deck fingerprint used to detect a track change.
+  const recentRef = useRef(new Set());
+  const lastDeckKeyRef = useRef('');
 
   const fetchTracks = async () => {
     if (busyRef.current) return;
@@ -106,6 +118,7 @@ export default function App() {
     if (busyRef.current) return;
     setActiveChip(chipId);
     setOpenCrateName(null);
+    setOpenCrateId(null);
     setCurrentFolderId(null);
     if (!chipId) {
       setViewTracks([]);
@@ -114,12 +127,19 @@ export default function App() {
     busyRef.current = true;
     setViewLoading(true);
     try {
-      const res = await invokeCommand('get_track_view', { mode: chipId, crateId: null });
+      const args = { mode: chipId, crateId: null, limit: resultLimit };
+      if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
+        args.exclude = Array.from(recentRef.current);
+      }
+      const res = await invokeCommand('get_track_view', args);
       const data = JSON.parse(res);
       if (chipId === 'crates') {
         setCrates(data.crates || []);
       } else {
         setViewTracks(data.tracks || []);
+        if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
+          (data.tracks || []).forEach((t) => t.full_name && recentRef.current.add(t.full_name));
+        }
       }
     } catch (e) {
       setError(String(e));
@@ -134,10 +154,11 @@ export default function App() {
     busyRef.current = true;
     setViewLoading(true);
     try {
-      const res = await invokeCommand('get_track_view', { mode: 'crates', crateId: crate.id });
+      const res = await invokeCommand('get_track_view', { mode: 'crates', crateId: crate.id, limit: resultLimit });
       const data = JSON.parse(res);
       setViewTracks(data.tracks || []);
       setOpenCrateName(crate.name);
+      setOpenCrateId(crate.id);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -145,6 +166,35 @@ export default function App() {
       busyRef.current = false;
     }
   };
+
+  // Auto-refresh whichever recommendation mode is active whenever the
+  // playing track actually changes (compared against the previous poll's
+  // deck state - the polling loop above is untouched, this just reacts to
+  // the decks state it already produces). Also records every track that's
+  // actually played into the session's "recent" set for anti-repetition.
+  useEffect(() => {
+    const key = decks.map((d) => `${d.title} - ${d.artist}`).join('|');
+    const changed = key !== lastDeckKeyRef.current;
+    lastDeckKeyRef.current = key;
+
+    decks.forEach((d) => recentRef.current.add(`${d.title} - ${d.artist}`));
+
+    if (changed && activeChip && REFRESHABLE_MODES.includes(activeChip)) {
+      selectChip(activeChip);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [decks]);
+
+  // Re-run the current view whenever the display-count control changes.
+  useEffect(() => {
+    if (!activeChip) return;
+    if (activeChip === 'crates') {
+      if (openCrateId) openCrate({ id: openCrateId, name: openCrateName });
+    } else {
+      selectChip(activeChip);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resultLimit]);
 
   const visibleTracks = activeChip ? viewTracks : tracks;
   const showCratesBrowser = activeChip === 'crates' && !openCrateName;
@@ -237,6 +287,8 @@ export default function App() {
           No Spotify credentials found in ~/.smartset_studio/credentials.env
         </p>
       )}
+
+      {activeChip && <ResultLimitControl value={resultLimit} onChange={setResultLimit} />}
 
       <div className="track-panel">
         <div className="track-panel-header">

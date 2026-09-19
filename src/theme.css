@@ -204,6 +204,49 @@
   color: #fff;
 }
 
+/* Result count control */
+.limit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.limit-label {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-right: 2px;
+}
+
+.limit-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.limit-pill:hover {
+  color: var(--text);
+  border-color: #3a3a3a;
+}
+
+.limit-pill.active {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+
 /* Track list */
 .track-panel {
   background: var(--bg-panel);

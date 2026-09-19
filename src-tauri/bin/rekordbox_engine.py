@@ -216,43 +216,52 @@ def get_live_payload():
     }
 
 
-def get_track_view(mode, crate_id=None):
+def get_track_view(mode, crate_id=None, limit=20, exclude=None):
     """
     Powers the filter-chip row (item 3): Harmonic Match / BPM Match / Fresh /
     Curveball / Crates / Randomize. Purely additive - built on top of the
     existing parse_library()/get_deck_state(), doesn't change either.
+
+    limit: how many ranked results to return (just a truncation point - the
+    scoring/ranking in harmonic_engine is unchanged).
+    exclude: full_names to skip, used only by the "variety" modes (fresh/
+    curveball/random) for session-level anti-repetition; harmonic/bpm
+    intentionally ignore it so they keep surfacing the true best match.
     """
+    exclude_set = set(exclude or [])
+
     if mode == "crates":
         if crate_id:
-            return {"success": True, "mode": mode, "tracks": library_extras.get_crate_tracks(crate_id)}
+            return {"success": True, "mode": mode, "tracks": library_extras.get_crate_tracks(crate_id)[:limit]}
         return {"success": True, "mode": mode, "crates": library_extras.list_crates()}
 
     library = library_extras.enrich_tracks(parse_library())
 
     if mode == "fresh":
-        tracks = sorted(library, key=lambda t: t.get("date_created") or "", reverse=True)
+        pool = [t for t in library if t.get("full_name") not in exclude_set]
+        tracks = sorted(pool, key=lambda t: t.get("date_created") or "", reverse=True)
         tracks.sort(key=lambda t: t.get("play_count", 0) or 0)
-        return {"success": True, "mode": mode, "tracks": tracks[:20]}
+        return {"success": True, "mode": mode, "tracks": tracks[:limit]}
 
     if mode == "random":
-        pool = list(library)
+        pool = [t for t in library if t.get("full_name") not in exclude_set]
         random.shuffle(pool)
-        return {"success": True, "mode": mode, "tracks": pool[:20]}
+        return {"success": True, "mode": mode, "tracks": pool[:limit]}
 
     state = get_deck_state()
     decks = state.get("decks", [])
     loaded_names = {f"{d['title']} - {d['artist']}" for d in decks}
 
     if mode == "harmonic":
-        tracks = harmonic_engine.recommend_for_decks(decks, library, exclude_names=loaded_names, limit=20)
+        tracks = harmonic_engine.recommend_for_decks(decks, library, exclude_names=loaded_names, limit=limit)
         return {"success": True, "mode": mode, "tracks": tracks, "deck_status": state.get("status")}
 
     if mode == "bpm":
-        tracks = harmonic_engine.recommend_bpm_only(decks, library, exclude_names=loaded_names, limit=20)
+        tracks = harmonic_engine.recommend_bpm_only(decks, library, exclude_names=loaded_names, limit=limit)
         return {"success": True, "mode": mode, "tracks": tracks, "deck_status": state.get("status")}
 
     if mode == "curveball":
-        tracks = harmonic_engine.curveball_pick(decks, library, exclude_names=loaded_names, count=8)
+        tracks = harmonic_engine.curveball_pick(decks, library, exclude_names=loaded_names | exclude_set, count=limit)
         return {"success": True, "mode": mode, "tracks": tracks, "deck_status": state.get("status")}
 
     return {"success": False, "error": f"unknown mode: {mode}"}
@@ -281,8 +290,10 @@ if __name__ == "__main__":
             print(json.dumps(get_live_payload()))
         elif len(sys.argv) > 1 and sys.argv[1] == "--view":
             view_mode = sys.argv[2] if len(sys.argv) > 2 else "harmonic"
-            view_crate_id = sys.argv[3] if len(sys.argv) > 3 else None
-            print(json.dumps(get_track_view(view_mode, view_crate_id)))
+            view_crate_id = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else None
+            view_limit = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else 20
+            view_exclude = json.loads(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else []
+            print(json.dumps(get_track_view(view_mode, view_crate_id, view_limit, view_exclude)))
         elif len(sys.argv) > 1 and sys.argv[1] == "--trending":
             print(json.dumps(get_trending_for(sys.argv[2] if len(sys.argv) > 2 else "[]")))
         else:

@@ -56,12 +56,16 @@ async fn export_playlist(tracks_json: String, file_path: String) -> Result<Strin
 }
 
 #[tauri::command]
-async fn get_track_view(mode: String, crate_id: Option<String>) -> Result<String, String> {
+async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u32>, exclude: Option<Vec<String>>) -> Result<String, String> {
     let engine_path = get_python_script_path();
-    let mut args = vec![engine_path.to_string_lossy().to_string(), "--view".into(), mode];
-    if let Some(id) = crate_id {
-        args.push(id);
-    }
+    let args = vec![
+        engine_path.to_string_lossy().to_string(),
+        "--view".into(),
+        mode,
+        crate_id.unwrap_or_default(),
+        limit.unwrap_or(20).to_string(),
+        serde_json::to_string(&exclude.unwrap_or_default()).unwrap_or_else(|_| "[]".into()),
+    ];
     run_python(args).await
 }
 
