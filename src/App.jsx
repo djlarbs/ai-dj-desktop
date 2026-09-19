@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import './theme.css';
 import FilterChips from './components/FilterChips';
 import TrackList from './components/TrackList';
@@ -32,7 +32,14 @@ export default function App() {
   const [trendingOn, setTrendingOn] = useState(false);
   const [trendingAvailable, setTrendingAvailable] = useState(true);
 
+  // Guards against overlapping python subprocess calls: rapid clicks (chips,
+  // sync button, crates) with no guard were spawning multiple concurrent
+  // full-library DB scans, pegging CPU and racing on the same cache files.
+  const busyRef = useRef(false);
+
   const fetchTracks = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     try {
       const res = await invokeCommand('get_rekordbox_tracks');
       const data = JSON.parse(res);
@@ -44,6 +51,8 @@ export default function App() {
       }
     } catch (err) {
       setError(String(err));
+    } finally {
+      busyRef.current = false;
     }
   };
 
@@ -93,6 +102,7 @@ export default function App() {
 
   // --- item 3 handlers (new, additive) ---
   const selectChip = async (chipId) => {
+    if (busyRef.current) return;
     setActiveChip(chipId);
     setOpenCrateName(null);
     setCurrentFolderId(null);
@@ -100,6 +110,7 @@ export default function App() {
       setViewTracks([]);
       return;
     }
+    busyRef.current = true;
     setViewLoading(true);
     try {
       const res = await invokeCommand('get_track_view', { mode: chipId, crateId: null });
@@ -113,10 +124,13 @@ export default function App() {
       setError(String(e));
     } finally {
       setViewLoading(false);
+      busyRef.current = false;
     }
   };
 
   const openCrate = async (crate) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setViewLoading(true);
     try {
       const res = await invokeCommand('get_track_view', { mode: 'crates', crateId: crate.id });
@@ -127,6 +141,7 @@ export default function App() {
       setError(String(e));
     } finally {
       setViewLoading(false);
+      busyRef.current = false;
     }
   };
 
@@ -137,7 +152,7 @@ export default function App() {
   const visibleNamesKey = visibleTracks.map((t) => t.full_name).join('|');
 
   useEffect(() => {
-    if (!trendingOn || showCratesBrowser || visibleTracks.length === 0) return;
+    if (!trendingOn || showCratesBrowser || visibleTracks.length === 0 || busyRef.current) return;
     let cancelled = false;
     (async () => {
       try {
