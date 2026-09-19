@@ -28,6 +28,28 @@ ENERGY_WEIGHT = 0.10
 
 BPM_MAX_DIFF = 16.0  # BPM delta beyond which bpm_score bottoms out at 0
 
+# Crowd-read ("vibe check") bias: shifts the BPM target and widens/narrows
+# the matching window fed into the existing bpm_score()/camelot_score()
+# formulas below - it does not change those formulas themselves. None/
+# unrecognized crowd_mode always resolves to a 0-shift, 1.0x-window neutral
+# default, so behavior is identical to before this feature existed.
+CROWD_BPM_SHIFT = {"building": 6.0, "peak": 0.0, "cooling": -6.0}
+CROWD_BPM_WINDOW_SCALE = {"building": 1.5, "peak": 0.6, "cooling": 1.3}
+# Curveball's "how wild can a wildcard be" cap, in BPM. None = uncapped
+# (original behavior). Peak keeps even its wildcards close to normal;
+# Building allows much bigger swings.
+CROWD_CURVEBALL_MAX_DELTA = {"building": None, "peak": 22.0, "cooling": 40.0}
+
+
+def _crowd_bpm_target(bpm, crowd_mode):
+    if not bpm:
+        return bpm
+    return bpm + CROWD_BPM_SHIFT.get(crowd_mode, 0.0)
+
+
+def _crowd_bpm_window(crowd_mode):
+    return BPM_MAX_DIFF * CROWD_BPM_WINDOW_SCALE.get(crowd_mode, 1.0)
+
 
 def parse_camelot(key):
     """'8B' -> (8, 'B'). Returns None for anything not in Camelot notation."""
@@ -84,14 +106,14 @@ def load_energy_map():
     return {name: m["rating"] for name, m in meta.items() if m.get("rating")}
 
 
-def score_track(reference, candidate, energy_map=None):
+def score_track(reference, candidate, energy_map=None, crowd_mode=None):
     """
     reference: dict with at least 'key' and 'bpm' (a loaded deck, or a track)
     candidate: dict with 'key', 'bpm', 'full_name' (a library track)
     """
     energy_map = energy_map if energy_map is not None else {}
     k = camelot_score(reference.get("key"), candidate.get("key"))
-    b = bpm_score(reference.get("bpm"), candidate.get("bpm"))
+    b = bpm_score(_crowd_bpm_target(reference.get("bpm"), crowd_mode), candidate.get("bpm"), max_diff=_crowd_bpm_window(crowd_mode))
 
     ref_name = reference.get("full_name") or f"{reference.get('title', '')} - {reference.get('artist', '')}"
     cand_name = candidate.get("full_name", "")
@@ -121,7 +143,7 @@ def top_matches(reference, library, limit=8, exclude_names=None):
     return [dict(t, match_score=round(s, 3)) for s, t in scored[:limit]]
 
 
-def recommend_for_decks(decks, library, exclude_names=None, limit=8):
+def recommend_for_decks(decks, library, exclude_names=None, limit=8, crowd_mode=None):
     """
     Scores each library track against every loaded deck and keeps its best
     score, so a track compatible with either deck surfaces (rather than
@@ -138,7 +160,7 @@ def recommend_for_decks(decks, library, exclude_names=None, limit=8):
             continue
         best = 0.0
         for deck in decks:
-            s = score_track(deck, t, energy_map)
+            s = score_track(deck, t, energy_map, crowd_mode)
             if s > best:
                 best = s
         if best > 0:
@@ -148,7 +170,7 @@ def recommend_for_decks(decks, library, exclude_names=None, limit=8):
     return [dict(t, match_score=round(s, 3)) for s, t in ranked]
 
 
-def recommend_bpm_only(decks, library, exclude_names=None, limit=8):
+def recommend_bpm_only(decks, library, exclude_names=None, limit=8, crowd_mode=None):
     """'BPM Match' chip: ranks purely by tempo closeness, ignoring key."""
     if not decks:
         return []
@@ -160,7 +182,7 @@ def recommend_bpm_only(decks, library, exclude_names=None, limit=8):
             continue
         best = 0.0
         for deck in decks:
-            s = bpm_score(deck.get("bpm"), t.get("bpm"))
+            s = bpm_score(_crowd_bpm_target(deck.get("bpm"), crowd_mode), t.get("bpm"), max_diff=_crowd_bpm_window(crowd_mode))
             if s > best:
                 best = s
         if best > 0:
@@ -169,16 +191,18 @@ def recommend_bpm_only(decks, library, exclude_names=None, limit=8):
     return [dict(t, match_score=round(s, 3)) for s, t in ranked]
 
 
-def curveball_pick(decks, library, exclude_names=None, count=8):
+def curveball_pick(decks, library, exclude_names=None, count=8, crowd_mode=None):
     """
     'Curveball' chip: a deliberate wildcard. Picks tracks that are outside
     the usual matching window for EVERY loaded deck (unrelated Camelot key
     AND a BPM gap too wide to be a normal match) as a surprise transition
-    option, rather than the safe top-ranked picks.
+    option, rather than the safe top-ranked picks. crowd_mode caps how
+    extreme that wildcard is allowed to be (see CROWD_CURVEBALL_MAX_DELTA).
     """
     if not decks:
         return []
     exclude_names = exclude_names or set()
+    max_delta = CROWD_CURVEBALL_MAX_DELTA.get(crowd_mode)
     candidates = []
     for t in library:
         name = t.get("full_name")
@@ -188,7 +212,9 @@ def curveball_pick(decks, library, exclude_names=None, count=8):
         for deck in decks:
             key_related = camelot_score(deck.get("key"), t.get("key")) > 0
             bpm_close = bpm_score(deck.get("bpm"), t.get("bpm")) > 0.3
-            if key_related or bpm_close:
+            bpm_diff = abs((deck.get("bpm") or 0) - (t.get("bpm") or 0))
+            too_extreme = max_delta is not None and bpm_diff > max_delta
+            if key_related or bpm_close or too_extreme:
                 outside_all_decks = False
                 break
         if outside_all_decks:

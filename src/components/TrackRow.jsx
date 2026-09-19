@@ -1,6 +1,6 @@
 import { camelotColor } from '../lib/camelot';
 
-export default function TrackRow({ track, popularity, style, ariaAttributes }) {
+export default function TrackRow({ track, popularity, style, ariaAttributes, onAvoid }) {
   const color = camelotColor(track.key, track.rating).css;
   return (
     <div className="track-row" style={style} {...ariaAttributes}>
@@ -10,12 +10,26 @@ export default function TrackRow({ track, popularity, style, ariaAttributes }) {
         <div className="track-title">{track.title}</div>
         <div className="track-artist">{track.artist}</div>
       </div>
+      {track.transition_hint && (
+        <span className={`transition-hint hint-${track.transition_hint.replace(/\s+/g, '-').toLowerCase()}`}>
+          {track.transition_hint}
+        </span>
+      )}
       <div className="track-meta">
         {popularity != null && <span className="trending-badge" title="Spotify popularity (other DJs are playing this)">🔥{popularity}</span>}
         <span className="bpm">{track.bpm}</span>
         <span className="key-dot" style={{ background: color }} />
         {track.key}
       </div>
+      {onAvoid && (
+        <button
+          className="avoid-btn"
+          title="Avoid this track for the rest of the session"
+          onClick={() => onAvoid(track)}
+        >
+          ✕
+        </button>
+      )}
     </div>
   );
 }

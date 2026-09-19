@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { List } from 'react-window';
 import TrackRow from './TrackRow';
 
@@ -6,9 +7,8 @@ import TrackRow from './TrackRow';
 // main thread for many seconds - indistinguishable from a genuine hang.
 // react-window only mounts the rows actually in view.
 const ROW_HEIGHT = 46;
-const MAX_LIST_HEIGHT = 460;
 
-function Row({ index, style, ariaAttributes, tracks, trending }) {
+function Row({ index, style, ariaAttributes, tracks, trending, onAvoid }) {
   const t = tracks[index];
   return (
     <TrackRow
@@ -16,30 +16,52 @@ function Row({ index, style, ariaAttributes, tracks, trending }) {
       ariaAttributes={ariaAttributes}
       track={t}
       popularity={trending?.[t.full_name]?.popularity}
+      onAvoid={onAvoid}
     />
   );
 }
 
-export default function TrackList({ tracks, trending }) {
+export default function TrackList({ tracks, trending, onAvoid }) {
+  const wrapRef = useRef(null);
+  const [listHeight, setListHeight] = useState(ROW_HEIGHT * 6);
+
+  // The list's flex-filled container height is almost never an exact
+  // multiple of ROW_HEIGHT, and react-window's max-scroll/last-visible-row
+  // math assumes whole rows - with a fractional remainder it was
+  // consistently landing 2-3 rows short of the true final item even at
+  // max scroll. Snapping the height fed to <List> down to a clean row
+  // multiple fixes that boundary case.
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver((entries) => {
+      const h = entries[0].contentRect.height;
+      setListHeight(Math.max(ROW_HEIGHT, Math.floor(h / ROW_HEIGHT) * ROW_HEIGHT));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const genres = Array.from(
     new Set(tracks.map((t) => t.genre).filter(Boolean))
   ).slice(0, 8);
 
   if (tracks.length === 0) return null;
 
-  const listHeight = Math.min(MAX_LIST_HEIGHT, tracks.length * ROW_HEIGHT);
-
   return (
     <>
-      <List
-        className="track-list"
-        style={{ height: listHeight }}
-        rowCount={tracks.length}
-        rowHeight={ROW_HEIGHT}
-        rowComponent={Row}
-        rowProps={{ tracks, trending }}
-        rowKey={(index) => tracks[index]?.id ?? index}
-      />
+      <div ref={wrapRef} className="track-list-wrap">
+        <List
+          className="track-list"
+          style={{ height: listHeight }}
+          overscanCount={2}
+          rowCount={tracks.length}
+          rowHeight={ROW_HEIGHT}
+          rowComponent={Row}
+          rowProps={{ tracks, trending, onAvoid }}
+          rowKey={(index) => tracks[index]?.id ?? index}
+        />
+      </div>
       {genres.length > 0 && (
         <div className="hashtag-row">
           {genres.map((g) => (

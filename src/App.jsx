@@ -4,10 +4,15 @@ import FilterChips from './components/FilterChips';
 import TrackList from './components/TrackList';
 import CratesBrowser from './components/CratesBrowser';
 import ResultLimitControl from './components/ResultLimitControl';
+import JustPlayedStrip from './components/JustPlayedStrip';
+import EnergyTrajectory from './components/EnergyTrajectory';
+import CrowdToggle from './components/CrowdToggle';
 import { camelotColor } from './lib/camelot';
 
 const REFRESHABLE_MODES = ['harmonic', 'bpm', 'fresh', 'curveball', 'random'];
 const REPEAT_SENSITIVE_MODES = ['fresh', 'curveball', 'random'];
+const CROWD_AWARE_MODES = ['harmonic', 'bpm', 'curveball'];
+const MAX_HISTORY = 100;
 
 const invokeCommand = async (cmd, args = {}) => {
   if (window.__TAURI__?.core?.invoke) {
@@ -34,10 +39,14 @@ export default function App() {
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [openCrateName, setOpenCrateName] = useState(null);
   const [openCrateId, setOpenCrateId] = useState(null);
+  const [openCrateParentId, setOpenCrateParentId] = useState(null);
   const [resultLimit, setResultLimit] = useState(20);
   const [trending, setTrending] = useState({});
   const [trendingOn, setTrendingOn] = useState(false);
   const [trendingAvailable, setTrendingAvailable] = useState(true);
+  const [history, setHistory] = useState([]);
+  const [crowdMode, setCrowdMode] = useState('peak');
+  const [crateFilter, setCrateFilter] = useState(null);
 
   // Guards against overlapping python subprocess calls: rapid clicks (chips,
   // sync button, crates) with no guard were spawning multiple concurrent
@@ -49,6 +58,21 @@ export default function App() {
   // and the last-seen deck fingerprint used to detect a track change.
   const recentRef = useRef(new Set());
   const lastDeckKeyRef = useRef('');
+
+  // Explicit per-track "never show me this again this session" list (the
+  // avoid/dismiss button), separate from recentRef's automatic anti-repeat:
+  // avoidedRef applies to every mode including harmonic/bpm, recentRef only
+  // to the variety modes above.
+  const avoidedRef = useRef(new Set());
+  const lastDeckIdentitiesRef = useRef([]);
+
+  const buildExclude = (chipId) => {
+    const set = new Set(avoidedRef.current);
+    if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
+      recentRef.current.forEach((n) => set.add(n));
+    }
+    return Array.from(set);
+  };
 
   const fetchTracks = async () => {
     if (busyRef.current) return;
@@ -119,6 +143,8 @@ export default function App() {
     setActiveChip(chipId);
     setOpenCrateName(null);
     setOpenCrateId(null);
+    setOpenCrateParentId(null);
+    setCrateFilter(null);
     setCurrentFolderId(null);
     if (!chipId) {
       setViewTracks([]);
@@ -127,9 +153,9 @@ export default function App() {
     busyRef.current = true;
     setViewLoading(true);
     try {
-      const args = { mode: chipId, crateId: null, limit: resultLimit };
-      if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
-        args.exclude = Array.from(recentRef.current);
+      const args = { mode: chipId, crateId: null, limit: resultLimit, exclude: buildExclude(chipId) };
+      if (CROWD_AWARE_MODES.includes(chipId)) {
+        args.crowdMode = crowdMode;
       }
       const res = await invokeCommand('get_track_view', args);
       const data = JSON.parse(res);
@@ -149,16 +175,26 @@ export default function App() {
     }
   };
 
-  const openCrate = async (crate) => {
+  const openCrate = async (crate, filterOverride) => {
     if (busyRef.current) return;
+    const filter = filterOverride !== undefined ? filterOverride : crateFilter;
+    // Refresh calls (limit/crowd-mode change, filter toggle) pass a minimal
+    // {id, name} without parent_id - preserve whatever's already known in
+    // that case rather than clobbering it with undefined.
+    const parentId = crate.parent_id !== undefined ? crate.parent_id : openCrateParentId;
     busyRef.current = true;
     setViewLoading(true);
     try {
-      const res = await invokeCommand('get_track_view', { mode: 'crates', crateId: crate.id, limit: resultLimit });
+      const res = await invokeCommand('get_track_view', {
+        mode: 'crates', crateId: crate.id, limit: resultLimit,
+        exclude: Array.from(avoidedRef.current), crateFilter: filter,
+      });
       const data = JSON.parse(res);
       setViewTracks(data.tracks || []);
       setOpenCrateName(crate.name);
       setOpenCrateId(crate.id);
+      setOpenCrateParentId(parentId);
+      setCrateFilter(filter);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -167,17 +203,50 @@ export default function App() {
     }
   };
 
+  // Back button one level up from an open playlist's track view: return to
+  // the folder it was opened from (or the top-level Crates list if it was
+  // opened from root), preserving the actual navigation path rather than
+  // always jumping to the top.
+  const backFromCrate = () => {
+    setOpenCrateName(null);
+    setOpenCrateId(null);
+    setCrateFilter(null);
+    setCurrentFolderId(openCrateParentId === 'root' ? null : openCrateParentId);
+    setOpenCrateParentId(null);
+  };
+
+  // Item 4: dismiss a suggestion immediately from the visible list and
+  // make sure it never resurfaces in any mode for the rest of the session.
+  const handleAvoid = (track) => {
+    if (!track.full_name) return;
+    avoidedRef.current.add(track.full_name);
+    setViewTracks((prev) => prev.filter((t) => t.full_name !== track.full_name));
+  };
+
   // Auto-refresh whichever recommendation mode is active whenever the
   // playing track actually changes (compared against the previous poll's
   // deck state - the polling loop above is untouched, this just reacts to
   // the decks state it already produces). Also records every track that's
   // actually played into the session's "recent" set for anti-repetition.
   useEffect(() => {
+    // Per-deck identity comparison (not just the combined key) so a history
+    // entry is logged for whichever specific deck actually changed track.
+    const newEntries = [];
+    decks.forEach((d, i) => {
+      const identity = `${d.title} - ${d.artist}`;
+      if (lastDeckIdentitiesRef.current[i] !== identity) {
+        lastDeckIdentitiesRef.current[i] = identity;
+        recentRef.current.add(identity);
+        newEntries.push({ title: d.title, artist: d.artist, bpm: d.bpm, key: d.key, timestamp: Date.now() });
+      }
+    });
+    if (newEntries.length > 0) {
+      setHistory((prev) => [...prev, ...newEntries].slice(-MAX_HISTORY));
+    }
+
     const key = decks.map((d) => `${d.title} - ${d.artist}`).join('|');
     const changed = key !== lastDeckKeyRef.current;
     lastDeckKeyRef.current = key;
-
-    decks.forEach((d) => recentRef.current.add(`${d.title} - ${d.artist}`));
 
     if (changed && activeChip && REFRESHABLE_MODES.includes(activeChip)) {
       selectChip(activeChip);
@@ -196,8 +265,20 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resultLimit]);
 
+  // Re-run the current view whenever the crowd-read bias changes.
+  useEffect(() => {
+    if (activeChip && CROWD_AWARE_MODES.includes(activeChip)) {
+      selectChip(activeChip);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [crowdMode]);
+
   const visibleTracks = activeChip ? viewTracks : tracks;
   const showCratesBrowser = activeChip === 'crates' && !openCrateName;
+  const backFromCrateLabel =
+    openCrateParentId && openCrateParentId !== 'root'
+      ? crates.find((c) => c.id === openCrateParentId)?.name || 'Crates'
+      : 'Crates';
 
   // --- item 4: opt-in Spotify trending overlay for whatever's currently visible ---
   const visibleNamesKey = visibleTracks.map((t) => t.full_name).join('|');
@@ -267,6 +348,13 @@ export default function App() {
         </div>
       )}
 
+      {liveSync && (history.length > 0) && (
+        <div className="session-strip">
+          <JustPlayedStrip history={history} />
+          <EnergyTrajectory history={history} />
+        </div>
+      )}
+
       {error && (
         <div className="error-banner">
           ⚠️ <strong>Access Notice:</strong> {error}
@@ -288,7 +376,10 @@ export default function App() {
         </p>
       )}
 
-      {activeChip && <ResultLimitControl value={resultLimit} onChange={setResultLimit} />}
+      <div className="secondary-controls-row">
+        {activeChip && <ResultLimitControl value={resultLimit} onChange={setResultLimit} />}
+        <CrowdToggle value={crowdMode} onChange={setCrowdMode} />
+      </div>
 
       <div className="track-panel">
         <div className="track-panel-header">
@@ -301,6 +392,30 @@ export default function App() {
           </h2>
         </div>
 
+        {openCrateName && !viewLoading && (
+          <div className="crate-back" onClick={backFromCrate}>
+            &larr; Back to {backFromCrateLabel}
+          </div>
+        )}
+
+        {openCrateName && !viewLoading && (
+          <div className="crate-filter-row">
+            {[
+              { id: null, label: 'All' },
+              { id: 'harmonic', label: 'Harmonic Match' },
+              { id: 'bpm', label: 'BPM Match' },
+            ].map((f) => (
+              <button
+                key={f.label}
+                className={`chip${crateFilter === f.id ? ' active' : ''}`}
+                onClick={() => openCrate({ id: openCrateId, name: openCrateName }, f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {viewLoading && (
           <p style={{ padding: '0 16px 14px', color: '#8a8a8a', fontSize: 13 }}>
             Loading... (first click after a while can take ~10s while library metadata refreshes)
@@ -312,14 +427,18 @@ export default function App() {
             crates={crates}
             currentFolderId={currentFolderId}
             onEnterFolder={setCurrentFolderId}
-            onOpenCrate={openCrate}
+            onOpenCrate={(crate) => openCrate(crate, null)}
           />
         )}
 
         {!viewLoading && !showCratesBrowser && (
           <>
             {visibleTracks.length === 0 && !error && <p style={{ padding: '0 16px 14px', color: '#8a8a8a', fontSize: 13 }}>Loading tracks...</p>}
-            <TrackList tracks={visibleTracks} trending={trendingOn ? trending : {}} />
+            <TrackList
+              tracks={visibleTracks}
+              trending={trendingOn ? trending : {}}
+              onAvoid={activeChip && activeChip !== 'crates' ? handleAvoid : undefined}
+            />
           </>
         )}
       </div>

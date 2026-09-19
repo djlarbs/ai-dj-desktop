@@ -56,7 +56,7 @@ async fn export_playlist(tracks_json: String, file_path: String) -> Result<Strin
 }
 
 #[tauri::command]
-async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u32>, exclude: Option<Vec<String>>) -> Result<String, String> {
+async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u32>, exclude: Option<Vec<String>>, crowd_mode: Option<String>, crate_filter: Option<String>) -> Result<String, String> {
     let engine_path = get_python_script_path();
     let args = vec![
         engine_path.to_string_lossy().to_string(),
@@ -65,6 +65,8 @@ async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u3
         crate_id.unwrap_or_default(),
         limit.unwrap_or(20).to_string(),
         serde_json::to_string(&exclude.unwrap_or_default()).unwrap_or_else(|_| "[]".into()),
+        crowd_mode.unwrap_or_default(),
+        crate_filter.unwrap_or_default(),
     ];
     run_python(args).await
 }
