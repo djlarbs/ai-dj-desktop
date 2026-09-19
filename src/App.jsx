@@ -318,7 +318,7 @@ export default function App() {
             onClick={handleCollapseToWidget}
             title="Collapse to floating widget"
           >
-            S
+            <img src="/app-icon.png" alt="SmartSet Studio" className="app-logo-img" />
           </button>
           <h1 className="app-title">SmartSet Studio</h1>
         </div>

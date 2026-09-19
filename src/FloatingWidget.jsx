@@ -95,8 +95,8 @@ export default function FloatingWidget() {
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
     >
-      <div className="widget-icon" data-tauri-drag-region>
-        <span className="widget-icon-glyph">S</span>
+      <div className="widget-icon" data-tauri-drag-region="deep">
+        <img src="/app-icon.png" alt="SmartSet Studio" className="widget-icon-img" draggable={false} />
       </div>
 
       {expanded && (
