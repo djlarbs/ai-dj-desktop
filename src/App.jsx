@@ -301,10 +301,27 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trendingOn, visibleNamesKey, showCratesBrowser]);
 
+  // Collapses the main window into the small always-on-top floating widget
+  // (a separate window - see FloatingWidget.jsx / main.rs's
+  // collapse_to_widget). Purely additive: doesn't touch any existing state
+  // or polling in this component.
+  const handleCollapseToWidget = () => {
+    invokeCommand('collapse_to_widget').catch((e) => setError(String(e)));
+  };
+
   return (
     <div className="app">
       <div className="app-header">
-        <h1 className="app-title">SmartSet Studio</h1>
+        <div className="app-title-group">
+          <button
+            className="app-logo"
+            onClick={handleCollapseToWidget}
+            title="Collapse to floating widget"
+          >
+            S
+          </button>
+          <h1 className="app-title">SmartSet Studio</h1>
+        </div>
         <div className="btn-row">
           <button
             onClick={() => setLiveSync(!liveSync)}

@@ -58,6 +58,33 @@ html, body {
   letter-spacing: 0.02em;
 }
 
+.app-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-logo {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: var(--red);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.app-logo:hover {
+  opacity: 0.85;
+}
+
 .btn-row {
   display: flex;
   align-items: center;

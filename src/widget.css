@@ -1,0 +1,156 @@
+/* Scoped to the floating widget window only - never imported by App.jsx,
+   so this can't collide with or override anything in theme.css. */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+}
+
+#root {
+  width: 100%;
+  height: 100%;
+}
+
+.widget-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.widget-icon {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: #e01b3d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+  cursor: grab;
+  transition: opacity 0.15s ease;
+  z-index: 2;
+}
+
+.widget-root.expanded .widget-icon {
+  opacity: 0.55;
+}
+
+.widget-icon-glyph {
+  color: #fff;
+  font-size: 28px;
+  font-weight: 800;
+  user-select: none;
+}
+
+.widget-panel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 320px;
+  height: 440px;
+  background: rgba(10, 10, 10, 0.94);
+  border-radius: 16px;
+  padding: 16px 16px 12px 90px;
+  box-sizing: border-box;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  color: #f2f2f2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.widget-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.widget-restore-btn {
+  background: transparent;
+  border: 1px solid #3a3a3a;
+  color: #f2f2f2;
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.widget-now-playing {
+  font-size: 12px;
+  color: #ddd;
+}
+
+.widget-deck {
+  margin-bottom: 4px;
+}
+
+.widget-deck-meta {
+  color: #8a8a8a;
+}
+
+.widget-modes {
+  display: flex;
+  gap: 6px;
+}
+
+.widget-mode-btn {
+  flex: 1 1 auto;
+  padding: 5px 0;
+  border-radius: 999px;
+  border: 1px solid #262626;
+  background: #141414;
+  color: #8a8a8a;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.widget-mode-btn.active {
+  background: #e01b3d;
+  border-color: #e01b3d;
+  color: #fff;
+}
+
+.widget-track-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.widget-track-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid #1f1f1f;
+  font-size: 11.5px;
+}
+
+.widget-track-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.widget-track-meta {
+  color: #8a8a8a;
+  flex: 0 0 auto;
+}
+
+.widget-empty {
+  color: #8a8a8a;
+  font-size: 11.5px;
+  font-style: italic;
+}

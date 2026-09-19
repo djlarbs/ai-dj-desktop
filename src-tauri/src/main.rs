@@ -1,5 +1,6 @@
 use std::process::Command;
 use std::env;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 fn get_python_script_path() -> std::path::PathBuf {
     if let Ok(mut exe_path) = env::current_exe() {
@@ -77,9 +78,64 @@ async fn get_trending(tracks_json: String) -> Result<String, String> {
     run_python(vec![engine_path.to_string_lossy().to_string(), "--trending".into(), tracks_json]).await
 }
 
+// --- Floating widget window management (purely additive; does not touch
+// the "main" window's existing behavior beyond hide()/show()/setFocus(),
+// which don't affect anything already running inside it). ---
+
+const WIDGET_COLLAPSED_SIZE: (f64, f64) = (72.0, 72.0);
+
+#[tauri::command]
+async fn collapse_to_widget(app: AppHandle) -> Result<(), String> {
+    if app.get_webview_window("widget").is_none() {
+        WebviewWindowBuilder::new(&app, "widget", WebviewUrl::App("index.html?window=widget".into()))
+            .title("SmartSet Studio Widget")
+            .inner_size(WIDGET_COLLAPSED_SIZE.0, WIDGET_COLLAPSED_SIZE.1)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .build()
+            .map_err(|e| e.to_string())?;
+    } else if let Some(widget) = app.get_webview_window("widget") {
+        widget.show().map_err(|e| e.to_string())?;
+    }
+
+    if let Some(main) = app.get_webview_window("main") {
+        main.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn restore_main_window(app: AppHandle) -> Result<(), String> {
+    if let Some(main) = app.get_webview_window("main") {
+        main.show().map_err(|e| e.to_string())?;
+        main.set_focus().map_err(|e| e.to_string())?;
+    }
+    if let Some(widget) = app.get_webview_window("widget") {
+        widget.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn resize_widget_window(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+    if let Some(widget) = app.get_webview_window("widget") {
+        widget
+            .set_size(tauri::LogicalSize::new(width, height))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_rekordbox_tracks, get_live_track, export_playlist, get_track_view, get_trending])
+        .invoke_handler(tauri::generate_handler![
+            get_rekordbox_tracks, get_live_track, export_playlist, get_track_view, get_trending,
+            collapse_to_widget, restore_main_window, resize_widget_window
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
