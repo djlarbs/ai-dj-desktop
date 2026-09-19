@@ -167,6 +167,16 @@ html, body {
   padding: 0 4px;
 }
 
+/* The panel is much narrower than the main app's track panel, so the
+   All/Harmonic Match/BPM Match row (theme.css .crate-filter-row) can
+   overflow past the visible panel width and clip the last button.
+   Same horizontal-scroll treatment as .chip-row above, scoped to the
+   widget only - theme.css itself is untouched. */
+.widget-track-area .crate-filter-row {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
 .widget-resize-handle {
   position: absolute;
   right: 0;

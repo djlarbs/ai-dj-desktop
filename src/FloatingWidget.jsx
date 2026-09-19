@@ -44,6 +44,8 @@ export default function FloatingWidget() {
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [openCrateId, setOpenCrateId] = useState(null);
   const [openCrateName, setOpenCrateName] = useState(null);
+  const [openCrateParentId, setOpenCrateParentId] = useState(null);
+  const [crateFilter, setCrateFilter] = useState(null);
   const [trending, setTrending] = useState({});
   const [trendingOn, setTrendingOn] = useState(false);
   const [resultLimit, setResultLimit] = useState(10);
@@ -134,6 +136,8 @@ export default function FloatingWidget() {
     setActiveChip(chipId);
     setOpenCrateId(null);
     setOpenCrateName(null);
+    setOpenCrateParentId(null);
+    setCrateFilter(null);
     setCurrentFolderId(null);
     busyRef.current = true;
     try {
@@ -155,20 +159,36 @@ export default function FloatingWidget() {
     }
   };
 
-  const openCrate = async (crate) => {
+  const openCrate = async (crate, filterOverride) => {
     if (busyRef.current) return;
+    const filter = filterOverride !== undefined ? filterOverride : crateFilter;
+    const parentId = crate.parent_id !== undefined ? crate.parent_id : openCrateParentId;
     busyRef.current = true;
     try {
-      const res = await invokeCommand('get_track_view', { mode: 'crates', crateId: crate.id, limit: resultLimit, exclude: [] });
+      const res = await invokeCommand('get_track_view', {
+        mode: 'crates', crateId: crate.id, limit: resultLimit, exclude: [], crateFilter: filter,
+      });
       const data = JSON.parse(res);
       setTracks(data.tracks || []);
       setOpenCrateId(crate.id);
       setOpenCrateName(crate.name);
+      setOpenCrateParentId(parentId);
+      setCrateFilter(filter);
     } catch {
       // ignore
     } finally {
       busyRef.current = false;
     }
+  };
+
+  // Mirrors App.jsx's backFromCrate: path-aware - returns to the crate's
+  // parent folder rather than always jumping to the Crates root.
+  const backFromCrate = () => {
+    setOpenCrateName(null);
+    setOpenCrateId(null);
+    setCrateFilter(null);
+    setCurrentFolderId(openCrateParentId === 'root' ? null : openCrateParentId);
+    setOpenCrateParentId(null);
   };
 
   // Own lightweight polling, only while actually expanded/visible.
@@ -231,6 +251,10 @@ export default function FloatingWidget() {
   };
 
   const showCratesBrowser = activeChip === 'crates' && !openCrateName;
+  const backFromCrateLabel =
+    openCrateParentId && openCrateParentId !== 'root'
+      ? crates.find((c) => c.id === openCrateParentId)?.name || 'Crates'
+      : 'Crates';
   const sizeScale = clamp(
     Math.min(expandedSize.width / DEFAULT_EXPANDED_SIZE.width, expandedSize.height / DEFAULT_EXPANDED_SIZE.height),
     1,
@@ -311,11 +335,33 @@ export default function FloatingWidget() {
                 crates={crates}
                 currentFolderId={currentFolderId}
                 onEnterFolder={setCurrentFolderId}
-                onOpenCrate={openCrate}
+                onOpenCrate={(crate) => openCrate(crate, null)}
               />
             )}
             {!showCratesBrowser && (
               <>
+                {openCrateName && (
+                  <div className="crate-back" onClick={backFromCrate}>
+                    &larr; Back to {backFromCrateLabel}
+                  </div>
+                )}
+                {openCrateName && (
+                  <div className="crate-filter-row">
+                    {[
+                      { id: null, label: 'All' },
+                      { id: 'harmonic', label: 'Harmonic Match' },
+                      { id: 'bpm', label: 'BPM Match' },
+                    ].map((f) => (
+                      <button
+                        key={f.label}
+                        className={`chip${crateFilter === f.id ? ' active' : ''}`}
+                        onClick={() => openCrate({ id: openCrateId, name: openCrateName }, f.id)}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <TrackList tracks={tracks} trending={trendingOn ? trending : {}} />
                 {tracks.length === 0 && <div className="now-playing-empty widget-track-empty">No suggestions yet</div>}
               </>
