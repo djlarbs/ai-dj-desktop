@@ -43,6 +43,7 @@ export default function FloatingWidget() {
   const [expanded, setExpanded] = useState(false);
   const [panelHovered, setPanelHovered] = useState(false);
   const [decks, setDecks] = useState([]);
+  const [deckStatus, setDeckStatus] = useState(null);
   const [activeChip, setActiveChip] = useState('harmonic');
   const [tracks, setTracks] = useState([]);
   const [crates, setCrates] = useState([]);
@@ -214,6 +215,7 @@ export default function FloatingWidget() {
         if (cancelled) return;
         const data = JSON.parse(res);
         if (data.success && data.decks) setDecks(data.decks);
+        setDeckStatus(data.deck_status || null);
       } catch {
         // ignore
       }
@@ -314,7 +316,11 @@ export default function FloatingWidget() {
           </div>
 
           <div className="widget-now-playing" ref={nowPlayingRef} style={{ paddingLeft: headerIconClearance }}>
-            {decks.length === 0 && <div className="now-playing-empty">No track detected</div>}
+            {decks.length === 0 && (
+              <div className="now-playing-empty">
+                {deckStatus === 'NOT_RUNNING' ? 'Rekordbox is not running' : 'No track detected'}
+              </div>
+            )}
             {decks.map((d, i) => {
               const color = camelotColor(d.key, d.rating).css;
               return (
@@ -342,7 +348,12 @@ export default function FloatingWidget() {
                 <span className="chip-icon">🔥</span> Trending
               </button>
             </FilterChips>
-            {!showCratesBrowser && (
+            {/* Unfiltered crate browsing shows the playlist's full, literal
+                contents (matching Rekordbox exactly) - the result-count
+                limit only applies to curated/ranked views, so it's hidden
+                here. A crate's own Harmonic/BPM filter is still a ranked
+                subset, so it keeps the control like the top-level chips do. */}
+            {!showCratesBrowser && !(openCrateName && !crateFilter) && (
               <ResultLimitControl value={resultLimit} onChange={setResultLimit} options={WIDGET_LIMIT_OPTIONS} />
             )}
           </div>
@@ -381,7 +392,11 @@ export default function FloatingWidget() {
                   </div>
                 )}
                 <TrackList tracks={tracks} trending={trendingOn ? trending : {}} />
-                {tracks.length === 0 && <div className="now-playing-empty widget-track-empty">No suggestions yet</div>}
+                {tracks.length === 0 && (
+                  <div className="now-playing-empty widget-track-empty">
+                    {openCrateName ? 'This crate is empty' : 'No suggestions yet'}
+                  </div>
+                )}
               </>
             )}
           </div>

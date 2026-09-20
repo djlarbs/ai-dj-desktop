@@ -103,17 +103,27 @@ def _build_crates_fresh():
                 "name": p.Name,
                 "is_folder": bool(getattr(p, "is_folder", False)),
                 "parent_id": str(getattr(p, "ParentID", "root")),
+                # Rekordbox's own manual/native ordering of a playlist among
+                # its siblings under the same parent - not global, and not
+                # alphabetical unless the user sorted that folder that way.
+                "seq": p.Seq if p.Seq is not None else 0,
             })
         return crates
     except Exception:
         return []
 
 
-def list_crates():
-    """Playlist/folder tree, no per-track queries (cheap: one table read)."""
-    cached = _read_cache(_CRATES_CACHE_PATH)
-    if cached is not None:
-        return cached
+def list_crates(force_refresh=False):
+    """Playlist/folder tree, no per-track queries (cheap: one table read).
+
+    force_refresh mirrors parse_library()'s convention: "Sync Rekordbox
+    Library" passes True so a new/renamed/reorganized playlist shows up
+    immediately instead of waiting out the cache TTL.
+    """
+    if not force_refresh:
+        cached = _read_cache(_CRATES_CACHE_PATH)
+        if cached is not None:
+            return cached
     crates = _build_crates_fresh()
     _write_cache(_CRATES_CACHE_PATH, crates)
     return crates
@@ -131,10 +141,13 @@ def get_crate_tracks(crate_id):
         tracks = []
         for c in db.get_playlist_contents(playlist):
             title = c.Title or ""
-            artist = c.Artist.Name if c.Artist else ""
+            # An untagged Artist in Rekordbox used to silently drop the whole
+            # track from the crate - fall back to a placeholder instead so
+            # it stays in counts, Harmonic/BPM matching, and every pool.
+            artist = (c.Artist.Name if c.Artist else "") or "Unknown Artist"
             bpm_raw = c.BPM or 0
             key = c.Key.ScaleName if c.Key else "N/A"
-            if title and artist:
+            if title:
                 tracks.append({
                     "title": title,
                     "artist": artist,

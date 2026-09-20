@@ -1,5 +1,9 @@
 export default function CratesBrowser({ crates, currentFolderId, onEnterFolder, onOpenCrate }) {
-  const items = crates.filter((c) => c.parent_id === (currentFolderId || 'root'));
+  // Mirror Rekordbox's own manual/native order for this folder's contents
+  // (its per-parent Seq value) rather than imposing any computed order.
+  const items = crates
+    .filter((c) => c.parent_id === (currentFolderId || 'root'))
+    .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
   const atRoot = !currentFolderId;
 
   return (

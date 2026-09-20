@@ -53,10 +53,13 @@ def _parse_library_fresh():
         tracks = []
         for content in db.get_content():
             title = content.Title or ""
-            artist = content.Artist.Name if content.Artist else ""
+            # An untagged Artist in Rekordbox used to silently drop the whole
+            # track from the library - fall back to a placeholder instead so
+            # it stays in counts, Harmonic/BPM matching, and every pool.
+            artist = (content.Artist.Name if content.Artist else "") or "Unknown Artist"
             bpm_raw = content.BPM or 0
             key = content.Key.ScaleName if content.Key else "N/A"
-            if title and artist:
+            if title:
                 tracks.append({
                     "title": title,
                     "artist": artist,
@@ -87,10 +90,10 @@ def _parse_xml_fallback():
         tracks = []
         for track in collection.findall("TRACK"):
             title = track.attrib.get("Name", "")
-            artist = track.attrib.get("Artist", "")
+            artist = track.attrib.get("Artist", "") or "Unknown Artist"
             bpm = float(track.attrib.get("AverageBpm", 0.0))
             key = track.attrib.get("Tonality", "N/A")
-            if title and artist:
+            if title:
                 tracks.append({
                     "title": title,
                     "artist": artist,
@@ -275,7 +278,11 @@ def get_track_view(mode, crate_id=None, limit=20, exclude=None, crowd_mode=None,
             elif crate_filter == "bpm":
                 tracks = harmonic_engine.recommend_bpm_only(decks, crate_tracks, exclude_names=exclude_set, limit=limit, crowd_mode=crowd_mode)
             else:
-                tracks = [t for t in crate_tracks if t.get("full_name") not in exclude_set][:limit]
+                # Unfiltered crate browsing shows the playlist's literal,
+                # complete contents (matching Rekordbox's own count) rather
+                # than the user-facing result-count limit, which only makes
+                # sense for a curated/ranked subset like Harmonic/BPM Match.
+                tracks = [t for t in crate_tracks if t.get("full_name") not in exclude_set]
             return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks, decks)}
         return {"success": True, "mode": mode, "crates": library_extras.list_crates()}
 
@@ -345,6 +352,11 @@ if __name__ == "__main__":
         elif len(sys.argv) > 1 and sys.argv[1] == "--trending":
             print(json.dumps(get_trending_for(sys.argv[2] if len(sys.argv) > 2 else "[]")))
         else:
-            print(json.dumps({"success": True, "tracks": parse_library(force_refresh=True)}))
+            fresh_tracks = parse_library(force_refresh=True)
+            # "Sync Rekordbox Library" is the one user-facing action meant to
+            # mean "re-read everything live" - refresh the Crates folder/
+            # playlist structure's cache the same click, not just tracks.
+            library_extras.list_crates(force_refresh=True)
+            print(json.dumps({"success": True, "tracks": fresh_tracks}))
     except Exception as e:
         print(json.dumps({"success": False, "error": str(e)}))

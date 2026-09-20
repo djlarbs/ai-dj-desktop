@@ -35,6 +35,7 @@ export default function App() {
   const [error, setError] = useState(null);
   const [liveSync, setLiveSync] = useState(false);
   const [decks, setDecks] = useState([]);
+  const [deckStatus, setDeckStatus] = useState(null);
 
   // --- item 3: filter-chip view state (layered on top, doesn't touch fetchTracks/live poll below) ---
   const [activeChip, setActiveChip] = useState(null);
@@ -114,6 +115,7 @@ export default function App() {
         const res = await invokeCommand('get_live_track');
         if (cancelled) return;
         const data = JSON.parse(res);
+        setDeckStatus(data.deck_status || null);
         if (data.success && data.decks && data.decks.length > 0) {
           missCount = 0;
           setDecks(data.decks);
@@ -378,7 +380,9 @@ export default function App() {
                       </div>
                     </div>
                   ) : (
-                    <div className="now-playing-empty">Waiting for track...</div>
+                    <div className="now-playing-empty">
+                      {deckStatus === 'NOT_RUNNING' ? 'Rekordbox is not running' : 'Waiting for track...'}
+                    </div>
                   )}
                 </div>
               );
@@ -416,7 +420,14 @@ export default function App() {
       )}
 
       <div className="secondary-controls-row">
-        {activeChip && <ResultLimitControl value={resultLimit} onChange={setResultLimit} />}
+        {/* Unfiltered crate browsing shows the playlist's full, literal
+            contents (matching Rekordbox exactly) - the result-count limit
+            only applies to curated/ranked views, so it's hidden here. A
+            crate's own Harmonic/BPM filter is still a ranked subset, so it
+            keeps the control like the top-level chips do. */}
+        {activeChip && !(activeChip === 'crates' && openCrateName && !crateFilter) && (
+          <ResultLimitControl value={resultLimit} onChange={setResultLimit} />
+        )}
         <CrowdToggle value={crowdMode} onChange={setCrowdMode} />
       </div>
 
@@ -472,7 +483,14 @@ export default function App() {
 
         {!viewLoading && !showCratesBrowser && (
           <>
-            {visibleTracks.length === 0 && !error && <p style={{ padding: '0 16px 14px', color: '#8a8a8a', fontSize: 13 }}>Loading tracks...</p>}
+            {/* This only renders once viewLoading is already false, so the
+                fetch has genuinely completed with zero results - it's a
+                distinct empty state, not "still loading". */}
+            {visibleTracks.length === 0 && !error && (
+              <p style={{ padding: '0 16px 14px', color: '#8a8a8a', fontSize: 13 }}>
+                {openCrateName ? 'This crate is empty' : 'No tracks found'}
+              </p>
+            )}
             <TrackList
               tracks={visibleTracks}
               trending={trendingOn ? trending : {}}
