@@ -262,7 +262,13 @@ export default function FloatingWidget() {
   );
   const panelGap = Math.round(10 * sizeScale);
   const panelPadV = Math.round(16 * sizeScale);
-  const panelPadRight = Math.round(14 * sizeScale);
+  const panelPadH = Math.round(14 * sizeScale);
+  // The floating icon (72px, fixed size) overlaps the panel's top-left
+  // corner. Only the header and now-playing rows sit within that height
+  // and need extra left clearance to avoid rendering under it; controls
+  // and the track area are well below the icon and use panelPadH on both
+  // sides so left/right spacing stays symmetric there.
+  const headerIconClearance = Math.max(0, 90 - panelPadH);
 
   return (
     <div
@@ -282,12 +288,12 @@ export default function FloatingWidget() {
             height: expandedSize.height,
             backgroundColor: panelHovered ? 'rgba(10, 10, 10, 0.5)' : 'rgba(10, 10, 10, 0.72)',
             gap: panelGap,
-            padding: `${panelPadV}px ${panelPadRight}px ${Math.round(10 * sizeScale)}px 90px`,
+            padding: `${panelPadV}px ${panelPadH}px ${Math.round(10 * sizeScale)}px ${panelPadH}px`,
           }}
           onMouseEnter={() => setPanelHovered(true)}
           onMouseLeave={() => setPanelHovered(false)}
         >
-          <div className="widget-panel-header" ref={headerRef}>
+          <div className="widget-panel-header" ref={headerRef} style={{ paddingLeft: headerIconClearance }}>
             <span className="widget-panel-header-spacer" />
             <span className="widget-panel-title">SmartSet Studio</span>
             <button className="widget-restore-btn" onClick={handleRestore} title="Open full window">
@@ -295,7 +301,7 @@ export default function FloatingWidget() {
             </button>
           </div>
 
-          <div className="widget-now-playing" ref={nowPlayingRef}>
+          <div className="widget-now-playing" ref={nowPlayingRef} style={{ paddingLeft: headerIconClearance }}>
             {decks.length === 0 && <div className="now-playing-empty">No track detected</div>}
             {decks.map((d, i) => {
               const color = camelotColor(d.key, d.rating).css;
