@@ -577,16 +577,38 @@ html, body {
   gap: 8px;
 }
 
+/* Fixed-width column so BPM/dot/key line up in a straight vertical line
+   down the whole list, regardless of a transition-hint tag being present,
+   title/artist length, or the number of digits/characters in this row's
+   own BPM ("92" vs "172") or key ("5A" vs "12A") - those no longer change
+   the column's width like they did when it was just inline flex content. */
+.track-key-col {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .key-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   display: inline-block;
+  flex: 0 0 auto;
 }
 
-.track-meta .bpm {
+.track-key-col .bpm {
+  flex: 0 0 auto;
+  width: 40px;
+  text-align: right;
   color: var(--text);
   font-weight: 600;
+}
+
+.track-key-col .key-label {
+  flex: 0 0 auto;
+  width: 26px;
+  text-align: left;
 }
 
 .trending-badge {

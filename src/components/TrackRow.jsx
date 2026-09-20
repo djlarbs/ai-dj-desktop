@@ -17,9 +17,11 @@ export default function TrackRow({ track, popularity, style, ariaAttributes, onA
       )}
       <div className="track-meta">
         {popularity != null && <span className="trending-badge" title="Spotify popularity (other DJs are playing this)">🔥{popularity}</span>}
-        <span className="bpm">{track.bpm}</span>
-        <span className="key-dot" style={{ background: color }} />
-        {track.key}
+        <div className="track-key-col">
+          <span className="bpm">{track.bpm}</span>
+          <span className="key-dot" style={{ background: color }} />
+          <span className="key-label">{track.key}</span>
+        </div>
       </div>
       {onAvoid && (
         <button
