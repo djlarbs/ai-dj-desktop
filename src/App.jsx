@@ -185,10 +185,14 @@ export default function App() {
     busyRef.current = true;
     setViewLoading(true);
     try {
-      const res = await invokeCommand('get_track_view', {
+      const args = {
         mode: 'crates', crateId: crate.id, limit: resultLimit,
         exclude: Array.from(avoidedRef.current), crateFilter: filter,
-      });
+      };
+      if (CROWD_AWARE_MODES.includes(filter)) {
+        args.crowdMode = crowdMode;
+      }
+      const res = await invokeCommand('get_track_view', args);
       const data = JSON.parse(res);
       setViewTracks(data.tracks || []);
       setOpenCrateName(crate.name);
@@ -248,8 +252,12 @@ export default function App() {
     const changed = key !== lastDeckKeyRef.current;
     lastDeckKeyRef.current = key;
 
-    if (changed && activeChip && REFRESHABLE_MODES.includes(activeChip)) {
-      selectChip(activeChip);
+    if (changed) {
+      if (activeChip && REFRESHABLE_MODES.includes(activeChip)) {
+        selectChip(activeChip);
+      } else if (activeChip === 'crates' && openCrateId && REFRESHABLE_MODES.includes(crateFilter)) {
+        openCrate({ id: openCrateId, name: openCrateName });
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [decks]);
@@ -269,6 +277,8 @@ export default function App() {
   useEffect(() => {
     if (activeChip && CROWD_AWARE_MODES.includes(activeChip)) {
       selectChip(activeChip);
+    } else if (activeChip === 'crates' && openCrateId && CROWD_AWARE_MODES.includes(crateFilter)) {
+      openCrate({ id: openCrateId, name: openCrateName });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [crowdMode]);
