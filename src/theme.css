@@ -415,14 +415,18 @@ html, body {
 
 /* Track list */
 /* The track panel takes all remaining vertical space in the window (the
-   .app flex column above) and is the ONLY scrollable region - min-height:0
-   is required for a flex child to shrink below its content size, which is
-   what lets the track list scroll internally instead of the whole page
-   trying to scroll (that double-scroll-container fight was why scrolling
-   used to stop short of the last few tracks in a crate). */
+   .app flex column above) and is the ONLY scrollable region - a small
+   min-height (rather than 0) is required for a flex child to shrink below
+   its content size, which is what lets the track list scroll internally
+   instead of the whole page trying to scroll (that double-scroll-container
+   fight was why scrolling used to stop short of the last few tracks in a
+   crate). The floor keeps at least a couple of rows visible instead of the
+   panel collapsing to near-zero when the window is very short and the
+   fixed-size chrome above it (now playing, session strip, controls) is
+   already using most of the available height. */
 .track-panel {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 140px;
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
