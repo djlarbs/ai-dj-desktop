@@ -8,10 +8,15 @@ import JustPlayedStrip from './components/JustPlayedStrip';
 import EnergyTrajectory from './components/EnergyTrajectory';
 import CrowdToggle from './components/CrowdToggle';
 import { camelotColor } from './lib/camelot';
+import { sortByBpmAscending } from './lib/sortTracks';
 
 const REFRESHABLE_MODES = ['harmonic', 'bpm', 'fresh', 'curveball', 'random'];
 const REPEAT_SENSITIVE_MODES = ['fresh', 'curveball', 'random'];
 const CROWD_AWARE_MODES = ['harmonic', 'bpm', 'curveball'];
+// Fresh/Curveball/Randomize are unscored, novelty-driven picks - display
+// them BPM-ascending instead of in scattered fetch order. Harmonic/BPM
+// Match (top-level or crate-scoped) keep their match-score order.
+const BPM_SORT_MODES = ['fresh', 'curveball', 'random'];
 const MAX_HISTORY = 100;
 
 const invokeCommand = async (cmd, args = {}) => {
@@ -162,9 +167,10 @@ export default function App() {
       if (chipId === 'crates') {
         setCrates(data.crates || []);
       } else {
-        setViewTracks(data.tracks || []);
+        const tracks = data.tracks || [];
+        setViewTracks(BPM_SORT_MODES.includes(chipId) ? sortByBpmAscending(tracks) : tracks);
         if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
-          (data.tracks || []).forEach((t) => t.full_name && recentRef.current.add(t.full_name));
+          tracks.forEach((t) => t.full_name && recentRef.current.add(t.full_name));
         }
       }
     } catch (e) {
@@ -194,7 +200,13 @@ export default function App() {
       }
       const res = await invokeCommand('get_track_view', args);
       const data = JSON.parse(res);
-      setViewTracks(data.tracks || []);
+      const tracks = data.tracks || [];
+      // Plain crate browsing (no filter, or 'all') is unscored, same as
+      // Fresh/Curveball/Randomize - sort it BPM-ascending too. A crate's
+      // Harmonic/BPM filter is scored just like the top-level chips, so it
+      // keeps match-score order.
+      const isScoredCrateFilter = filter === 'harmonic' || filter === 'bpm';
+      setViewTracks(isScoredCrateFilter ? tracks : sortByBpmAscending(tracks));
       setOpenCrateName(crate.name);
       setOpenCrateId(crate.id);
       setOpenCrateParentId(parentId);

@@ -6,6 +6,7 @@ import TrackList from './components/TrackList';
 import CratesBrowser from './components/CratesBrowser';
 import ResultLimitControl from './components/ResultLimitControl';
 import { camelotColor } from './lib/camelot';
+import { sortByBpmAscending } from './lib/sortTracks';
 
 // Standalone window/entry point (see main.tsx) - deliberately does not
 // import or share any state with App.jsx. It makes its own independent
@@ -18,6 +19,10 @@ import { camelotColor } from './lib/camelot';
 // .chip styling byte-for-byte identical to the main app.
 
 const REPEAT_SENSITIVE_MODES = ['fresh', 'curveball', 'random'];
+// Fresh/Curveball/Randomize are unscored, novelty-driven picks - display
+// them BPM-ascending instead of in scattered fetch order. Harmonic/BPM
+// Match (top-level or crate-scoped) keep their match-score order.
+const BPM_SORT_MODES = ['fresh', 'curveball', 'random'];
 const WIDGET_LIMIT_OPTIONS = [10, 20, 30];
 
 const COLLAPSED_SIZE = { width: 72, height: 72 };
@@ -147,9 +152,10 @@ export default function FloatingWidget() {
       if (chipId === 'crates') {
         setCrates(data.crates || []);
       } else {
-        setTracks(data.tracks || []);
+        const tracks = data.tracks || [];
+        setTracks(BPM_SORT_MODES.includes(chipId) ? sortByBpmAscending(tracks) : tracks);
         if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
-          (data.tracks || []).forEach((t) => t.full_name && recentRef.current.add(t.full_name));
+          tracks.forEach((t) => t.full_name && recentRef.current.add(t.full_name));
         }
       }
     } catch {
@@ -169,7 +175,13 @@ export default function FloatingWidget() {
         mode: 'crates', crateId: crate.id, limit: resultLimit, exclude: [], crateFilter: filter,
       });
       const data = JSON.parse(res);
-      setTracks(data.tracks || []);
+      const tracks = data.tracks || [];
+      // Plain crate browsing (no filter, or 'all') is unscored, same as
+      // Fresh/Curveball/Randomize - sort it BPM-ascending too. A crate's
+      // Harmonic/BPM filter is scored just like the top-level chips, so it
+      // keeps match-score order.
+      const isScoredCrateFilter = filter === 'harmonic' || filter === 'bpm';
+      setTracks(isScoredCrateFilter ? tracks : sortByBpmAscending(tracks));
       setOpenCrateId(crate.id);
       setOpenCrateName(crate.name);
       setOpenCrateParentId(parentId);
