@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "SmartSet Studio",
+  "productName": "SmartSet DJ",
   "version": "0.1.0",
   "identifier": "com.smartsetstudio.app",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "SmartSet Studio",
+        "title": "SmartSet DJ",
         "width": 800,
         "height": 600,
         "minWidth": 640,

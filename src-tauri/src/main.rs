@@ -139,7 +139,7 @@ const WIDGET_COLLAPSED_SIZE: (f64, f64) = (72.0, 72.0);
 async fn collapse_to_widget(app: AppHandle) -> Result<(), String> {
     if app.get_webview_window("widget").is_none() {
         WebviewWindowBuilder::new(&app, "widget", WebviewUrl::App("index.html?window=widget".into()))
-            .title("SmartSet Studio Widget")
+            .title("SmartSet DJ Widget")
             .inner_size(WIDGET_COLLAPSED_SIZE.0, WIDGET_COLLAPSED_SIZE.1)
             .resizable(false)
             .decorations(false)

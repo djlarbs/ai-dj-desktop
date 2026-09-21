@@ -342,7 +342,7 @@ export default function FloatingWidget() {
       onMouseLeave={handleLeave}
     >
       <div className="widget-icon" data-tauri-drag-region="deep">
-        <img src="/app-icon.png" alt="SmartSet Studio" className="widget-icon-img" draggable={false} />
+        <img src="/app-icon.png" alt="SmartSet DJ" className="widget-icon-img" draggable={false} />
       </div>
 
       {expanded && (
@@ -360,7 +360,7 @@ export default function FloatingWidget() {
         >
           <div className="widget-panel-header" ref={headerRef} style={{ paddingLeft: headerIconClearance }}>
             <span className="widget-panel-header-spacer" />
-            <span className="widget-panel-title">SmartSet Studio</span>
+            <span className="widget-panel-title">SmartSet DJ</span>
             <button className="widget-restore-btn" onClick={handleRestore} title="Open full window">
               ⤢
             </button>
