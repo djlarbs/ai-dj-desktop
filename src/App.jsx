@@ -47,9 +47,6 @@ export default function App() {
   const [openCrateId, setOpenCrateId] = useState(null);
   const [openCrateParentId, setOpenCrateParentId] = useState(null);
   const [resultLimit, setResultLimit] = useState(20);
-  const [trending, setTrending] = useState({});
-  const [trendingOn, setTrendingOn] = useState(false);
-  const [trendingAvailable, setTrendingAvailable] = useState(true);
   const [history, setHistory] = useState([]);
   const [crowdMode, setCrowdMode] = useState('peak');
   const [crateFilter, setCrateFilter] = useState(null);
@@ -386,27 +383,6 @@ export default function App() {
       ? crates.find((c) => c.id === openCrateParentId)?.name || 'Crates'
       : 'Crates';
 
-  // --- item 4: opt-in Spotify trending overlay for whatever's currently visible ---
-  const visibleNamesKey = visibleTracks.map((t) => t.full_name).join('|');
-
-  useEffect(() => {
-    if (!trendingOn || showCratesBrowser || visibleTracks.length === 0 || busyRef.current) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await invokeCommand('get_trending', { tracksJson: JSON.stringify(visibleTracks) });
-        if (cancelled) return;
-        const data = JSON.parse(res);
-        setTrendingAvailable(data.available !== false);
-        setTrending(data.trending || {});
-      } catch (e) {
-        if (!cancelled) setTrendingAvailable(false);
-      }
-    })();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trendingOn, visibleNamesKey, showCratesBrowser]);
-
   // Collapses the main window into the small always-on-top floating widget
   // (a separate window - see FloatingWidget.jsx / main.rs's
   // collapse_to_widget). Purely additive: doesn't touch any existing state
@@ -490,20 +466,7 @@ export default function App() {
         </div>
       )}
 
-      <FilterChips active={activeChip} onSelect={selectChip}>
-        <button
-          className={`chip${trendingOn ? ' active' : ''}`}
-          onClick={() => setTrendingOn(!trendingOn)}
-          title={trendingAvailable ? 'Spotify popularity overlay' : 'No Spotify credentials configured'}
-        >
-          <span className="chip-icon">🔥</span> Trending
-        </button>
-      </FilterChips>
-      {trendingOn && !trendingAvailable && (
-        <p style={{ color: '#8a8a8a', fontSize: 12, marginTop: -6, marginBottom: 10 }}>
-          No Spotify credentials found in ~/.smartset_studio/credentials.env
-        </p>
-      )}
+      <FilterChips active={activeChip} onSelect={selectChip} />
 
       <div className="secondary-controls-row">
         {/* Unfiltered crate browsing shows the playlist's full, literal
@@ -581,7 +544,6 @@ export default function App() {
             )}
             <TrackList
               tracks={visibleTracks}
-              trending={trendingOn ? trending : {}}
               onAvoid={activeChip && activeChip !== 'crates' ? handleAvoid : undefined}
             />
           </>

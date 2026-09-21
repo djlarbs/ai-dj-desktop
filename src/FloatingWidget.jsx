@@ -52,8 +52,6 @@ export default function FloatingWidget() {
   const [openCrateName, setOpenCrateName] = useState(null);
   const [openCrateParentId, setOpenCrateParentId] = useState(null);
   const [crateFilter, setCrateFilter] = useState(null);
-  const [trending, setTrending] = useState({});
-  const [trendingOn, setTrendingOn] = useState(false);
   const [resultLimit, setResultLimit] = useState(10);
   const [expandedSize, setExpandedSize] = useState(DEFAULT_EXPANDED_SIZE);
   const [trackAreaHeight, setTrackAreaHeight] = useState(160);
@@ -309,24 +307,6 @@ export default function FloatingWidget() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resultLimit]);
 
-  // Opt-in trending overlay for whatever's currently visible, same pattern
-  // as the main app.
-  useEffect(() => {
-    if (!trendingOn || tracks.length === 0) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await invokeCommand('get_trending', { tracksJson: JSON.stringify(tracks) });
-        if (cancelled) return;
-        const data = JSON.parse(res);
-        setTrending(data.trending || {});
-      } catch {
-        // ignore
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [trendingOn, tracks]);
-
   const handleRestore = () => {
     invokeCommand('restore_main_window').catch(() => {});
   };
@@ -406,15 +386,7 @@ export default function FloatingWidget() {
           </div>
 
           <div className="widget-controls" ref={controlsRef}>
-            <FilterChips active={activeChip} onSelect={selectChip}>
-              <button
-                className={`chip${trendingOn ? ' active' : ''}`}
-                onClick={() => setTrendingOn(!trendingOn)}
-                title="Spotify popularity overlay"
-              >
-                <span className="chip-icon">🔥</span> Trending
-              </button>
-            </FilterChips>
+            <FilterChips active={activeChip} onSelect={selectChip} />
             {/* Unfiltered crate browsing shows the playlist's full, literal
                 contents (matching Rekordbox exactly) - the result-count
                 limit only applies to curated/ranked views, so it's hidden
@@ -460,7 +432,6 @@ export default function FloatingWidget() {
                 )}
                 <TrackList
                   tracks={tracks}
-                  trending={trendingOn ? trending : {}}
                   onAvoid={activeChip && activeChip !== 'crates' ? handleAvoid : undefined}
                 />
                 {tracks.length === 0 && (

@@ -10,7 +10,6 @@ import subprocess
 
 import harmonic_engine
 import library_extras
-import trending
 
 _CACHE_DIR = os.path.expanduser("~/.smartset_studio")
 _CACHE_PATH = os.path.join(_CACHE_DIR, "library_cache.json")
@@ -485,21 +484,6 @@ def get_track_view(mode, crate_id=None, limit=20, exclude=None, crowd_mode=None,
     return {"success": False, "error": f"unknown mode: {mode}"}
 
 
-def get_trending_for(tracks_json):
-    """
-    Opt-in, supplementary Spotify popularity lookup for a small track list
-    (whatever's currently on screen) - separate from get_track_view so a
-    slow/absent network call never blocks the harmonic/BPM engine.
-    """
-    try:
-        tracks = json.loads(tracks_json)
-    except Exception:
-        return {"success": False, "error": "invalid tracks payload"}
-    if not trending.has_spotify_credentials():
-        return {"success": True, "available": False, "trending": {}}
-    return {"success": True, "available": True, "trending": trending.get_trending(tracks)}
-
-
 if __name__ == "__main__":
     try:
         if len(sys.argv) > 1 and sys.argv[1] == "--discover":
@@ -515,8 +499,6 @@ if __name__ == "__main__":
             view_crate_filter = sys.argv[7] if len(sys.argv) > 7 and sys.argv[7] else None
             view_decks = sys.argv[8] if len(sys.argv) > 8 and sys.argv[8] else None
             print(json.dumps(get_track_view(view_mode, view_crate_id, view_limit, view_exclude, view_crowd_mode, view_crate_filter, view_decks)))
-        elif len(sys.argv) > 1 and sys.argv[1] == "--trending":
-            print(json.dumps(get_trending_for(sys.argv[2] if len(sys.argv) > 2 else "[]")))
         else:
             fresh_tracks = parse_library(force_refresh=True)
             # "Sync Rekordbox Library" is the one user-facing action meant to

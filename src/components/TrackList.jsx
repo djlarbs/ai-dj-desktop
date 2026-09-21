@@ -8,20 +8,19 @@ import TrackRow from './TrackRow';
 // react-window only mounts the rows actually in view.
 const ROW_HEIGHT = 46;
 
-function Row({ index, style, ariaAttributes, tracks, trending, onAvoid }) {
+function Row({ index, style, ariaAttributes, tracks, onAvoid }) {
   const t = tracks[index];
   return (
     <TrackRow
       style={style}
       ariaAttributes={ariaAttributes}
       track={t}
-      popularity={trending?.[t.full_name]?.popularity}
       onAvoid={onAvoid}
     />
   );
 }
 
-export default function TrackList({ tracks, trending, onAvoid }) {
+export default function TrackList({ tracks, onAvoid }) {
   const wrapRef = useRef(null);
   const [listHeight, setListHeight] = useState(ROW_HEIGHT * 6);
 
@@ -58,7 +57,7 @@ export default function TrackList({ tracks, trending, onAvoid }) {
           rowCount={tracks.length}
           rowHeight={ROW_HEIGHT}
           rowComponent={Row}
-          rowProps={{ tracks, trending, onAvoid }}
+          rowProps={{ tracks, onAvoid }}
           rowKey={(index) => tracks[index]?.id ?? index}
         />
       </div>

@@ -147,12 +147,6 @@ async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u3
     run_python(args).await
 }
 
-#[tauri::command]
-async fn get_trending(tracks_json: String) -> Result<String, String> {
-    let engine_path = get_python_script_path();
-    run_python(vec![engine_path.to_string_lossy().to_string(), "--trending".into(), tracks_json]).await
-}
-
 // --- Floating widget window management (purely additive; does not touch
 // the "main" window's existing behavior beyond hide()/show()/setFocus(),
 // which don't affect anything already running inside it). ---
@@ -238,7 +232,7 @@ fn main() {
         .manage(AvoidedTracks(TrackNameSet::new()))
         .manage(RecentTracks(TrackNameSet::new()))
         .invoke_handler(tauri::generate_handler![
-            get_rekordbox_tracks, get_live_track, export_playlist, get_track_view, get_trending,
+            get_rekordbox_tracks, get_live_track, export_playlist, get_track_view,
             collapse_to_widget, restore_main_window, resize_widget_window,
             avoid_track, get_avoided_tracks, mark_recent, get_recent_tracks
         ])
