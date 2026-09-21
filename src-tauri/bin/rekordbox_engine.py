@@ -387,7 +387,33 @@ def _with_transition_hints(tracks, decks):
     return tracks
 
 
-def get_track_view(mode, crate_id=None, limit=20, exclude=None, crowd_mode=None, crate_filter=None):
+def _resolve_deck_state(decks_override):
+    """decks_override: a JSON-array string of the frontend's own already-
+    polled deck state, sent only once its live poll has confirmed at least
+    one fresh read (see decksReadyRef in App.jsx/FloatingWidget.jsx) - so an
+    explicit empty list ("[]", genuinely no track loaded) is trusted same as
+    a non-empty one. None/absent means "not confirmed fresh yet", which
+    falls back to the same fresh get_deck_state() AppleScript call this
+    always made before decks_override existed - never silently assumes no
+    decks are loaded when we simply don't know yet.
+
+    Cuts get_deck_state()'s ~250ms AppleScript round-trip (measured as the
+    single largest cost in a chip click, and one that gets ~2x slower under
+    concurrent polling from the other window - see BUILD_NOTES-adjacent perf
+    investigation) whenever the caller already has a good answer.
+    """
+    if decks_override:
+        try:
+            decks = json.loads(decks_override)
+            if isinstance(decks, list):
+                return decks, "OK"
+        except Exception:
+            pass
+    state = get_deck_state()
+    return state.get("decks", []), state.get("status")
+
+
+def get_track_view(mode, crate_id=None, limit=20, exclude=None, crowd_mode=None, crate_filter=None, decks_override=None):
     """
     Powers the filter-chip row (item 3): Harmonic Match / BPM Match / Fresh /
     Curveball / Crates / Randomize. Purely additive - built on top of the
@@ -402,14 +428,14 @@ def get_track_view(mode, crate_id=None, limit=20, exclude=None, crowd_mode=None,
     never resurface it regardless of mode.
     crowd_mode: 'building' | 'peak' | 'cooling' | None - biases the BPM
     target/window already used by harmonic_engine's existing formulas.
+    decks_override: see _resolve_deck_state above.
     """
     exclude_set = set(exclude or [])
 
     if mode == "crates":
         if crate_id:
             crate_tracks = library_extras.get_crate_tracks(crate_id)
-            state = get_deck_state()
-            decks = state.get("decks", [])
+            decks, _ = _resolve_deck_state(decks_override)
             # crate_filter scopes the SAME harmonic_engine scoring used by the
             # main Harmonic/BPM chips to just this crate's tracks, instead of
             # the whole library - no scoring logic duplicated or changed.
@@ -429,33 +455,32 @@ def get_track_view(mode, crate_id=None, limit=20, exclude=None, crowd_mode=None,
     library = library_extras.enrich_tracks(parse_library())
 
     if mode == "fresh":
-        state = get_deck_state()
+        decks, _ = _resolve_deck_state(decks_override)
         pool = [t for t in library if t.get("full_name") not in exclude_set]
         tracks = sorted(pool, key=lambda t: t.get("date_created") or "", reverse=True)
         tracks.sort(key=lambda t: t.get("play_count", 0) or 0)
-        return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks[:limit], state.get("decks", []))}
+        return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks[:limit], decks)}
 
     if mode == "random":
-        state = get_deck_state()
+        decks, _ = _resolve_deck_state(decks_override)
         pool = [t for t in library if t.get("full_name") not in exclude_set]
         random.shuffle(pool)
-        return {"success": True, "mode": mode, "tracks": _with_transition_hints(pool[:limit], state.get("decks", []))}
+        return {"success": True, "mode": mode, "tracks": _with_transition_hints(pool[:limit], decks)}
 
-    state = get_deck_state()
-    decks = state.get("decks", [])
+    decks, deck_status = _resolve_deck_state(decks_override)
     loaded_names = {f"{d['title']} - {d['artist']}" for d in decks}
 
     if mode == "harmonic":
         tracks = harmonic_engine.recommend_for_decks(decks, library, exclude_names=loaded_names | exclude_set, limit=limit, crowd_mode=crowd_mode)
-        return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks, decks), "deck_status": state.get("status")}
+        return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks, decks), "deck_status": deck_status}
 
     if mode == "bpm":
         tracks = harmonic_engine.recommend_bpm_only(decks, library, exclude_names=loaded_names | exclude_set, limit=limit, crowd_mode=crowd_mode)
-        return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks, decks), "deck_status": state.get("status")}
+        return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks, decks), "deck_status": deck_status}
 
     if mode == "curveball":
         tracks = harmonic_engine.curveball_pick(decks, library, exclude_names=loaded_names | exclude_set, count=limit, crowd_mode=crowd_mode)
-        return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks, decks), "deck_status": state.get("status")}
+        return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks, decks), "deck_status": deck_status}
 
     return {"success": False, "error": f"unknown mode: {mode}"}
 
@@ -488,7 +513,8 @@ if __name__ == "__main__":
             view_exclude = json.loads(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else []
             view_crowd_mode = sys.argv[6] if len(sys.argv) > 6 and sys.argv[6] else None
             view_crate_filter = sys.argv[7] if len(sys.argv) > 7 and sys.argv[7] else None
-            print(json.dumps(get_track_view(view_mode, view_crate_id, view_limit, view_exclude, view_crowd_mode, view_crate_filter)))
+            view_decks = sys.argv[8] if len(sys.argv) > 8 and sys.argv[8] else None
+            print(json.dumps(get_track_view(view_mode, view_crate_id, view_limit, view_exclude, view_crowd_mode, view_crate_filter, view_decks)))
         elif len(sys.argv) > 1 and sys.argv[1] == "--trending":
             print(json.dumps(get_trending_for(sys.argv[2] if len(sys.argv) > 2 else "[]")))
         else:

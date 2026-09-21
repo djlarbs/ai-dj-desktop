@@ -72,6 +72,13 @@ export default function App() {
   const avoidedRef = useRef(new Set());
   const lastDeckIdentitiesRef = useRef([]);
 
+  // True once this liveSync session's poll has confirmed at least one fresh
+  // deck read - only then is `decks` state trusted as a stand-in for a
+  // mode's own get_deck_state() call (see decks arg in fetchView/openCrate
+  // below). Reset on every liveSync toggle-off so a brand new session can't
+  // reuse a stale confirmation from before.
+  const decksReadyRef = useRef(false);
+
   const buildExclude = (chipId) => {
     const set = new Set(avoidedRef.current);
     if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
@@ -79,6 +86,14 @@ export default function App() {
     }
     return Array.from(set);
   };
+
+  // The live poll's own already-fetched deck state, only handed to a mode's
+  // backend call once decksReadyRef confirms it reflects an actual read this
+  // session (not the initial empty [] before the first poll resolves) - lets
+  // that mode skip its own get_deck_state() AppleScript round-trip. null
+  // (not an empty array) is the "not confirmed yet, do your own fresh
+  // lookup" signal the Python side checks for.
+  const freshDecks = () => (liveSync && decksReadyRef.current ? decks : null);
 
   const fetchTracks = async () => {
     if (busyRef.current) return;
@@ -109,24 +124,40 @@ export default function App() {
     let cancelled = false;
     let timeoutId = null;
     let missCount = 0;
+    decksReadyRef.current = false;
 
     const poll = async () => {
       try {
         const res = await invokeCommand('get_live_track');
         if (cancelled) return;
         const data = JSON.parse(res);
+        // The Rust side returns this instead of actually polling when this
+        // window is hidden (e.g. collapsed behind the widget) - nothing to
+        // do here; leave decks/missCount exactly as they were so the last
+        // known state is what reappears the moment the window is shown
+        // again, and the very next real tick (<=2s later) refreshes it.
+        if (data.skipped) return;
         setDeckStatus(data.deck_status || null);
         if (data.success && data.decks && data.decks.length > 0) {
           missCount = 0;
+          decksReadyRef.current = true;
           setDecks(data.decks);
           setError(null);
         } else if (data.error) {
+          // Inconclusive (e.g. a real AppleScript failure) - don't let a
+          // mode silently reuse stale/wrong deck state off the back of this.
           setError(data.error);
         } else {
           // success but no deck detected (e.g. transient AppleScript miss) -
           // don't leave stale tracks on screen indefinitely
           missCount += 1;
-          if (missCount >= 3) setDecks([]);
+          if (missCount >= 3) {
+            // 3 consecutive misses is treated as a confirmed "nothing
+            // loaded" rather than a transient blip - safe to trust as a
+            // mode's own deck state too, same as an actual read above.
+            decksReadyRef.current = true;
+            setDecks([]);
+          }
         }
       } catch (e) {
         if (!cancelled) {
@@ -189,7 +220,7 @@ export default function App() {
     busyRef.current = true;
     setViewLoading(true);
     try {
-      const args = { mode: chipId, crateId: null, limit: resultLimit, exclude: buildExclude(chipId) };
+      const args = { mode: chipId, crateId: null, limit: resultLimit, exclude: buildExclude(chipId), decks: freshDecks() };
       if (CROWD_AWARE_MODES.includes(chipId)) {
         args.crowdMode = crowdMode;
       }
@@ -197,6 +228,10 @@ export default function App() {
       const data = JSON.parse(res);
       if (chipId === 'crates') {
         setCrates(data.crates || []);
+        // Folder browsing has no track view of its own - clear whatever the
+        // previously-active chip left behind so the header count (which
+        // reads visibleTracks.length) doesn't show a stale, unrelated number.
+        setViewTracks([]);
       } else {
         const tracks = data.tracks || [];
         setViewTracks(BPM_SORT_MODES.includes(chipId) ? sortByBpmAscending(tracks) : tracks);
@@ -225,6 +260,7 @@ export default function App() {
       const args = {
         mode: 'crates', crateId: crate.id, limit: resultLimit,
         exclude: Array.from(avoidedRef.current), crateFilter: filter,
+        decks: freshDecks(),
       };
       if (CROWD_AWARE_MODES.includes(filter)) {
         args.crowdMode = crowdMode;
@@ -260,6 +296,10 @@ export default function App() {
     setCrateFilter(null);
     setCurrentFolderId(openCrateParentId === 'root' ? null : openCrateParentId);
     setOpenCrateParentId(null);
+    // Same staleness issue as selectChip's 'crates' branch above - leaving
+    // the just-closed crate's tracks in place would misreport the count for
+    // whatever folder we land back on.
+    setViewTracks([]);
   };
 
   // Item 4: dismiss a suggestion immediately from the visible list and
@@ -522,7 +562,7 @@ export default function App() {
           <CratesBrowser
             crates={crates}
             currentFolderId={currentFolderId}
-            onEnterFolder={setCurrentFolderId}
+            onEnterFolder={(id) => { setCurrentFolderId(id); setViewTracks([]); }}
             onOpenCrate={(crate) => openCrate(crate, null)}
           />
         )}

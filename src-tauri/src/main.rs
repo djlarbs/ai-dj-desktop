@@ -96,7 +96,18 @@ async fn get_rekordbox_tracks() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn get_live_track() -> Result<String, String> {
+async fn get_live_track(window: tauri::WebviewWindow) -> Result<String, String> {
+    // The main window's poll keeps running via its own setTimeout loop even
+    // while hidden behind the widget (hide() doesn't stop the webview's JS).
+    // Skip the expensive subprocess call in that case - it's wasted work the
+    // user can't see, and it was measured to double the latency of any
+    // concurrent call (AppleScript/System Events contention) such as a chip
+    // click's own get_deck_state(), or the widget's own live poll once
+    // expanded. The frontend's poll loop keeps ticking regardless, so this
+    // self-corrects within one interval (<=2s) once the window is shown again.
+    if !window.is_visible().unwrap_or(true) {
+        return Ok(r#"{"success":true,"skipped":true}"#.to_string());
+    }
     let engine_path = get_python_script_path();
     run_python(vec![engine_path.to_string_lossy().to_string(), "--live".into()]).await
 }
@@ -108,8 +119,20 @@ async fn export_playlist(tracks_json: String, file_path: String) -> Result<Strin
 }
 
 #[tauri::command]
-async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u32>, exclude: Option<Vec<String>>, crowd_mode: Option<String>, crate_filter: Option<String>) -> Result<String, String> {
+async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u32>, exclude: Option<Vec<String>>, crowd_mode: Option<String>, crate_filter: Option<String>, decks: Option<Vec<serde_json::Value>>) -> Result<String, String> {
     let engine_path = get_python_script_path();
+    // decks: the frontend's own already-polled deck state (only sent once its
+    // live poll has confirmed at least one fresh read - see decksReadyRef in
+    // App.jsx/FloatingWidget.jsx), so this mode's own get_deck_state() call
+    // (an AppleScript round-trip, measured at ~250ms, roughly half of a cold
+    // click's total time) can be skipped. `None` (vs. an explicit empty
+    // array) means "not confirmed fresh yet" - the empty string sentinel
+    // below tells the Python side to fall back to its own fresh query, same
+    // as before this existed.
+    let decks_arg = match decks {
+        Some(d) => serde_json::to_string(&d).unwrap_or_else(|_| "[]".into()),
+        None => String::new(),
+    };
     let args = vec![
         engine_path.to_string_lossy().to_string(),
         "--view".into(),
@@ -119,6 +142,7 @@ async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u3
         serde_json::to_string(&exclude.unwrap_or_default()).unwrap_or_else(|_| "[]".into()),
         crowd_mode.unwrap_or_default(),
         crate_filter.unwrap_or_default(),
+        decks_arg,
     ];
     run_python(args).await
 }

@@ -65,6 +65,10 @@ export default function FloatingWidget() {
   // effect below and handleAvoid), so a track dismissed in either window
   // is excluded in both, for the rest of the session.
   const avoidedRef = useRef(new Set());
+  // Mirrors App.jsx's decksReadyRef - only trust `decks` state as a stand-in
+  // for a mode's own get_deck_state() call once this widget's own poll has
+  // actually confirmed a fresh read (reset whenever collapsed/re-expanded).
+  const decksReadyRef = useRef(false);
   const resizingRef = useRef(null);
   const headerRef = useRef(null);
   const nowPlayingRef = useRef(null);
@@ -145,6 +149,9 @@ export default function FloatingWidget() {
     return Array.from(set);
   };
 
+  // See App.jsx's freshDecks - same "only once confirmed fresh" contract.
+  const freshDecks = () => (decksReadyRef.current ? decks : null);
+
   const selectChip = async (chipId) => {
     if (busyRef.current || !chipId) return;
     setActiveChip(chipId);
@@ -155,7 +162,7 @@ export default function FloatingWidget() {
     setCurrentFolderId(null);
     busyRef.current = true;
     try {
-      const args = { mode: chipId, crateId: null, limit: resultLimit, exclude: buildExclude(chipId) };
+      const args = { mode: chipId, crateId: null, limit: resultLimit, exclude: buildExclude(chipId), decks: freshDecks() };
       const res = await invokeCommand('get_track_view', args);
       const data = JSON.parse(res);
       if (chipId === 'crates') {
@@ -182,6 +189,7 @@ export default function FloatingWidget() {
     try {
       const res = await invokeCommand('get_track_view', {
         mode: 'crates', crateId: crate.id, limit: resultLimit, exclude: Array.from(avoidedRef.current), crateFilter: filter,
+        decks: freshDecks(),
       });
       const data = JSON.parse(res);
       const tracks = data.tracks || [];
@@ -216,13 +224,21 @@ export default function FloatingWidget() {
   useEffect(() => {
     if (!expanded) return;
     let cancelled = false;
+    decksReadyRef.current = false;
 
     const poll = async () => {
       try {
         const res = await invokeCommand('get_live_track');
         if (cancelled) return;
         const data = JSON.parse(res);
-        if (data.success && data.decks) setDecks(data.decks);
+        // Rust returns this instead of polling when this window isn't
+        // visible - shouldn't happen while expanded, but mirrors App.jsx's
+        // guard defensively.
+        if (data.skipped) return;
+        if (data.success && data.decks) {
+          setDecks(data.decks);
+          decksReadyRef.current = true;
+        }
         setDeckStatus(data.deck_status || null);
       } catch {
         // ignore
