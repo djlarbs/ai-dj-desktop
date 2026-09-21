@@ -5,6 +5,7 @@ import sys
 import json
 import time
 import random
+import datetime
 import subprocess
 
 import harmonic_engine
@@ -14,6 +15,14 @@ import trending
 _CACHE_DIR = os.path.expanduser("~/.smartset_studio")
 _CACHE_PATH = os.path.join(_CACHE_DIR, "library_cache.json")
 _CACHE_TTL_SECONDS = 300  # library rarely changes mid-set; avoid a DB/XML reparse on every live poll
+
+# --- TEMPORARY diagnostic for the maximize/deck-detection bug ---------------
+# Flip this to False (or delete this whole block plus its call site and
+# _log_deck_debug/_WINDOW_STATE_SCRIPT below) once the bug is captured and
+# fixed - this is not meant to stay on permanently.
+_DECK_DEBUG_LOG_ENABLED = False
+_DECK_DEBUG_LOG_PATH = os.path.join(_CACHE_DIR, "deck_debug.log")
+# -----------------------------------------------------------------------------
 
 
 def _read_library_cache():
@@ -140,18 +149,42 @@ tell application "System Events"
         on error
             return "NO_ELEMENTS"
         end try
-        set outList to {}
+        set outVals to {}
         repeat with v in allVals
             try
-                set end of outList to (v as string)
+                set end of outVals to (v as string)
             on error
-                set end of outList to ""
+                set end of outVals to ""
             end try
         end repeat
         set AppleScript's text item delimiters to (ASCII character 31)
-        set outStr to outList as string
+        set valsStr to outVals as string
         set AppleScript's text item delimiters to ""
-        return outStr
+
+        -- Positions are only used to tell Deck 1 apart from Deck 2 when
+        -- assigning a track to its physical slot - best-effort, in its own
+        -- try block, so a failure here (e.g. Rekordbox's window briefly
+        -- unreadable during a resize/Space change) still lets the value
+        -- read above go through instead of discarding it entirely, which
+        -- is what happened when both queries shared one try/on-error.
+        try
+            set allPos to position of every static text of g
+            set gPos to position of g
+            set gSize to size of g
+            set outXs to {}
+            repeat with p in allPos
+                set end of outXs to (item 1 of p as string)
+            end repeat
+            set AppleScript's text item delimiters to (ASCII character 31)
+            set xsStr to outXs as string
+            set AppleScript's text item delimiters to ""
+            set boundsStr to (item 1 of gPos as string) & "," & (item 1 of gSize as string)
+        on error
+            set xsStr to ""
+            set boundsStr to ""
+        end try
+
+        return valsStr & (ASCII character 30) & xsStr & (ASCII character 30) & boundsStr
     end tell
 end tell
 '''
@@ -176,13 +209,94 @@ def discover_ui():
     print(_run_osascript(_DISCOVER_SCRIPT, timeout=3))
 
 
+# TEMPORARY diagnostic - see _DECK_DEBUG_LOG_ENABLED above.
+_WINDOW_STATE_SCRIPT = r'''
+tell application "System Events"
+    set frontApp to "?"
+    try
+        set frontApp to name of first application process whose frontmost is true
+    end try
+    set winInfo to "NO_WINDOW"
+    try
+        set win to window 1 of process "SmartSetStudio"
+        set winSize to size of win
+        set winInfo to (item 1 of winSize as string) & "," & (item 2 of winSize as string)
+    end try
+    return frontApp & "|" & winInfo
+end tell
+'''
+
+
+def _log_deck_debug(vals_part, xs_part, bounds_part, fallback_used, result):
+    """TEMPORARY diagnostic for the maximize/deck-detection bug. Writes one
+    JSON line per poll to _DECK_DEBUG_LOG_PATH: timestamp, the values and
+    position/bounds AppleScript output kept separate (they're two
+    independent try blocks now), whether encounter-order fallback was used,
+    the parsed result, and SmartSet Studio's own frontmost/window-size state
+    at that moment - to see if any of this correlates with the bug even
+    though nothing currently reacts to window state. Wrapped so a logging
+    failure can never break real detection, and does one extra lightweight
+    osascript call (~tens of ms) - negligible against the 2s poll interval.
+    """
+    if not _DECK_DEBUG_LOG_ENABLED:
+        return
+    try:
+        window_state = _run_osascript(_WINDOW_STATE_SCRIPT, timeout=1)
+        with open(_DECK_DEBUG_LOG_PATH, "a") as f:
+            f.write(json.dumps({
+                "ts": datetime.datetime.now().isoformat(),
+                "window_state": window_state,
+                "raw_values": vals_part,
+                "raw_positions": xs_part,
+                "raw_bounds": bounds_part,
+                "fallback_used": fallback_used,
+                "result": result,
+            }) + "\n")
+    except Exception:
+        pass
+
+
 def get_deck_state():
     raw = _run_osascript(_GROUP2_SCRIPT, timeout=2)
     if raw in ("NOT_RUNNING", "NO_ELEMENTS", "TIMEOUT", ""):
-        return {"decks": [], "status": raw or "ERROR"}
+        result = {"decks": [], "status": raw or "ERROR"}
+        _log_deck_debug(raw, "", "", None, result)
+        return result
 
-    values = raw.split("\x1f")
-    decks = []
+    # Deck 1's fields always render in the left half of group 2, Deck 2's in
+    # the right half (confirmed directly against a live session: Deck 1's
+    # title/BPM sit around x=64-228, Deck 2's around x=876-1040, against a
+    # group width of ~1512). Previously a deck was assigned by the ORDER its
+    # BPM text happened to be encountered in the scan, which is only correct
+    # when both decks have a track - with only Deck 2 loaded, its lone BPM
+    # match was always the first one found and so always mislabeled as
+    # Deck 1. Using each match's actual x-position against the group's own
+    # midpoint fixes that while leaving the two-decks-loaded case identical
+    # (left still naturally sorts before right).
+    #
+    # The values section is always present and reliable (its own try block
+    # in the AppleScript above); the position/bounds sections are
+    # best-effort and can come back empty on their own if that query failed
+    # independently - parsed as a separate step below so a broken position
+    # read degrades to encounter-order assignment instead of discarding the
+    # value data entirely, which is what happened when both queries shared
+    # one AppleScript try/on-error block.
+    try:
+        vals_part, xs_part, bounds_part = raw.split("\x1e")
+    except ValueError:
+        vals_part, xs_part, bounds_part = raw, "", ""
+    values = vals_part.split("\x1f")
+
+    x_positions, midpoint = None, None
+    try:
+        if xs_part and bounds_part:
+            x_positions = [float(x) for x in xs_part.split("\x1f")]
+            gx, gwidth = (float(b) for b in bounds_part.split(","))
+            midpoint = gx + gwidth / 2
+    except Exception:
+        x_positions, midpoint = None, None
+
+    found = []  # (x_position_or_None, deck_dict), in scan order
     for i, v in enumerate(values):
         if _BPM_RE.match(v.strip()):
             bpm = float(v.strip())
@@ -197,8 +311,34 @@ def get_deck_state():
             title = values[j].strip() if j >= 0 else ""
             key = values[i + 1].strip() if i + 1 < len(values) else ""
             if title and title != "Not Loaded.":
-                decks.append({"title": title, "artist": artist, "bpm": bpm, "key": key})
-    return {"decks": decks, "status": "OK"}
+                x = x_positions[i] if x_positions is not None and i < len(x_positions) else None
+                found.append((x, {"title": title, "artist": artist, "bpm": bpm, "key": key}))
+
+    position_based = midpoint is not None and all(x is not None for x, _ in found)
+    if position_based:
+        slots = [None, None]
+        for x, deck in found:
+            slots[0 if x < midpoint else 1] = deck
+        # deck_number is the TRUE physical deck (1 or 2), independent of how
+        # many decks are populated - the frontend uses this for the Deck
+        # 1/Deck 2 display instead of raw array position, since the array
+        # itself stays a compact list (unchanged shape) for every other
+        # consumer - recommendations, transition hints, session history -
+        # that only ever wanted "whichever deck(s) are playing", not which
+        # physical slot they're in.
+        decks = []
+        for idx, d in enumerate(slots):
+            if d is not None:
+                d["deck_number"] = idx + 1
+                decks.append(d)
+    else:
+        decks = [deck for _, deck in found]
+        for idx, d in enumerate(decks):
+            d["deck_number"] = idx + 1
+
+    result = {"decks": decks, "status": "OK"}
+    _log_deck_debug(vals_part, xs_part, bounds_part, not position_based, result)
+    return result
 
 
 def get_live_payload():

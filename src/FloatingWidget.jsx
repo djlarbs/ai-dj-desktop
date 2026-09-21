@@ -60,6 +60,11 @@ export default function FloatingWidget() {
 
   const busyRef = useRef(false);
   const recentRef = useRef(new Set());
+  // "Avoid this track" (dismiss) list - was main-app-only. Backed by the
+  // same Rust-side shared store as the main app's avoidedRef (see the sync
+  // effect below and handleAvoid), so a track dismissed in either window
+  // is excluded in both, for the rest of the session.
+  const avoidedRef = useRef(new Set());
   const resizingRef = useRef(null);
   const headerRef = useRef(null);
   const nowPlayingRef = useRef(null);
@@ -133,7 +138,10 @@ export default function FloatingWidget() {
   }, [expanded, expandedSize, decks, activeChip, openCrateName]);
 
   const buildExclude = (chipId) => {
-    const set = REPEAT_SENSITIVE_MODES.includes(chipId) ? new Set(recentRef.current) : new Set();
+    const set = new Set(avoidedRef.current);
+    if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
+      recentRef.current.forEach((n) => set.add(n));
+    }
     return Array.from(set);
   };
 
@@ -156,7 +164,7 @@ export default function FloatingWidget() {
         const tracks = data.tracks || [];
         setTracks(BPM_SORT_MODES.includes(chipId) ? sortByBpmAscending(tracks) : tracks);
         if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
-          tracks.forEach((t) => t.full_name && recentRef.current.add(t.full_name));
+          tracks.forEach((t) => t.full_name && markRecent(t.full_name));
         }
       }
     } catch {
@@ -173,7 +181,7 @@ export default function FloatingWidget() {
     busyRef.current = true;
     try {
       const res = await invokeCommand('get_track_view', {
-        mode: 'crates', crateId: crate.id, limit: resultLimit, exclude: [], crateFilter: filter,
+        mode: 'crates', crateId: crate.id, limit: resultLimit, exclude: Array.from(avoidedRef.current), crateFilter: filter,
       });
       const data = JSON.parse(res);
       const tracks = data.tracks || [];
@@ -230,6 +238,49 @@ export default function FloatingWidget() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expanded]);
+
+  // Pull in whatever's been avoided or marked recent from the OTHER window
+  // (main app) into this window's local avoidedRef/recentRef caches. Only
+  // needs to run while expanded, same as the live poll above - nothing is
+  // shown (or avoid-able) while collapsed. The shared sources of truth are
+  // the Rust-side AvoidedTracks/RecentTracks state (see handleAvoid/
+  // markRecent below); this just keeps this window's copies fresh.
+  useEffect(() => {
+    if (!expanded) return;
+    let cancelled = false;
+    const sync = async () => {
+      try {
+        const [avoided, recent] = await Promise.all([
+          invokeCommand('get_avoided_tracks'),
+          invokeCommand('get_recent_tracks'),
+        ]);
+        if (cancelled) return;
+        (avoided || []).forEach((name) => avoidedRef.current.add(name));
+        (recent || []).forEach((name) => recentRef.current.add(name));
+      } catch {
+        // ignore - this window's own avoid/recent tracking still works locally either way
+      }
+    };
+    sync();
+    const interval = setInterval(sync, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [expanded]);
+
+  const handleAvoid = (track) => {
+    if (!track.full_name) return;
+    avoidedRef.current.add(track.full_name);
+    setTracks((prev) => prev.filter((t) => t.full_name !== track.full_name));
+    invokeCommand('avoid_track', { fullName: track.full_name }).catch(() => {});
+  };
+
+  // Mirrors handleAvoid's pattern for the anti-repeat list.
+  const markRecent = (fullName) => {
+    recentRef.current.add(fullName);
+    invokeCommand('mark_recent', { fullName }).catch(() => {});
+  };
 
   // Re-fetch when the display-count control changes.
   useEffect(() => {
@@ -391,10 +442,16 @@ export default function FloatingWidget() {
                     ))}
                   </div>
                 )}
-                <TrackList tracks={tracks} trending={trendingOn ? trending : {}} />
+                <TrackList
+                  tracks={tracks}
+                  trending={trendingOn ? trending : {}}
+                  onAvoid={activeChip && activeChip !== 'crates' ? handleAvoid : undefined}
+                />
                 {tracks.length === 0 && (
                   <div className="now-playing-empty widget-track-empty">
-                    {openCrateName ? 'This crate is empty' : 'No suggestions yet'}
+                    {activeChip === 'curveball' && decks.length === 0
+                      ? 'Curveball needs a track playing to find a wildcard match'
+                      : openCrateName ? 'This crate is empty' : 'No suggestions yet'}
                   </div>
                 )}
               </>

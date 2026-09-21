@@ -144,6 +144,35 @@ export default function App() {
     };
   }, [liveSync]);
 
+  // Pull in whatever's been avoided or marked recent from the OTHER window
+  // (main app or widget) into this window's local avoidedRef/recentRef
+  // caches. Runs independently of liveSync - neither has anything to do
+  // with live deck polling. The shared sources of truth are the Rust-side
+  // AvoidedTracks/RecentTracks state (see handleAvoid/markRecent); this
+  // just keeps this window's copies fresh, one shared interval for both.
+  useEffect(() => {
+    let cancelled = false;
+    const sync = async () => {
+      try {
+        const [avoided, recent] = await Promise.all([
+          invokeCommand('get_avoided_tracks'),
+          invokeCommand('get_recent_tracks'),
+        ]);
+        if (cancelled) return;
+        (avoided || []).forEach((name) => avoidedRef.current.add(name));
+        (recent || []).forEach((name) => recentRef.current.add(name));
+      } catch {
+        // ignore - this window's own avoid/recent tracking still works locally either way
+      }
+    };
+    sync();
+    const intervalId = setInterval(sync, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+  }, []);
+
   // --- item 3 handlers (new, additive) ---
   const selectChip = async (chipId) => {
     if (busyRef.current) return;
@@ -172,7 +201,7 @@ export default function App() {
         const tracks = data.tracks || [];
         setViewTracks(BPM_SORT_MODES.includes(chipId) ? sortByBpmAscending(tracks) : tracks);
         if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
-          tracks.forEach((t) => t.full_name && recentRef.current.add(t.full_name));
+          tracks.forEach((t) => t.full_name && markRecent(t.full_name));
         }
       }
     } catch (e) {
@@ -239,6 +268,19 @@ export default function App() {
     if (!track.full_name) return;
     avoidedRef.current.add(track.full_name);
     setViewTracks((prev) => prev.filter((t) => t.full_name !== track.full_name));
+    // Mirrors into the shared Rust-side store (the only thing that's
+    // actually visible from the widget's own separate JS runtime) so a
+    // track avoided here also gets excluded there, and vice versa.
+    invokeCommand('avoid_track', { fullName: track.full_name }).catch(() => {});
+  };
+
+  // Adds to the local anti-repeat cache and mirrors into the shared
+  // Rust-side store, same pattern as handleAvoid above - a track marked
+  // recent (suggested or actually played) in either window is excluded
+  // from Fresh/Curveball/Randomize in both.
+  const markRecent = (fullName) => {
+    recentRef.current.add(fullName);
+    invokeCommand('mark_recent', { fullName }).catch(() => {});
   };
 
   // Auto-refresh whichever recommendation mode is active whenever the
@@ -254,7 +296,7 @@ export default function App() {
       const identity = `${d.title} - ${d.artist}`;
       if (lastDeckIdentitiesRef.current[i] !== identity) {
         lastDeckIdentitiesRef.current[i] = identity;
-        recentRef.current.add(identity);
+        markRecent(identity);
         newEntries.push({ title: d.title, artist: d.artist, bpm: d.bpm, key: d.key, timestamp: Date.now() });
       }
     });
@@ -364,7 +406,11 @@ export default function App() {
           <div className="now-playing-title">Now Playing Live</div>
           <div className="now-playing-decks">
             {[0, 1].map((i) => {
-              const d = decks[i];
+              // Look up by the backend's true physical deck_number rather
+              // than raw array position - decks[] is a compact list (only
+              // populated decks), so when only Deck 2 has a track it would
+              // otherwise land at index 0 and get mislabeled as Deck 1.
+              const d = decks.find((dk) => dk.deck_number === i + 1);
               const color = d ? camelotColor(d.key, d.rating).css : null;
               return (
                 <div className="now-playing-col" key={i} style={d ? { borderTopColor: color } : undefined}>
@@ -488,7 +534,9 @@ export default function App() {
                 distinct empty state, not "still loading". */}
             {visibleTracks.length === 0 && !error && (
               <p style={{ padding: '0 16px 14px', color: '#8a8a8a', fontSize: 13 }}>
-                {openCrateName ? 'This crate is empty' : 'No tracks found'}
+                {activeChip === 'curveball' && decks.length === 0
+                  ? 'Curveball needs a track playing to find a wildcard match'
+                  : openCrateName ? 'This crate is empty' : 'No tracks found'}
               </p>
             )}
             <TrackList

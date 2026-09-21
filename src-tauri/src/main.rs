@@ -1,6 +1,57 @@
 use std::process::Command;
 use std::env;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use std::sync::Mutex;
+use std::collections::HashSet;
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+// The main window and the widget are separate WebviewWindows but the same
+// single Tauri process, so a plain in-memory Mutex<HashSet> here is a
+// genuine cross-window shared store - unlike a React useRef/state, which is
+// per-window-JS-runtime and can never be seen by the other window. Session-
+// scoped by design (resets on app restart), matching how the frontend's own
+// avoidedRef/recentRef were already meant to behave, just correctly shared
+// across both windows instead of duplicated per-window.
+struct TrackNameSet(Mutex<HashSet<String>>);
+
+impl TrackNameSet {
+    fn new() -> Self {
+        Self(Mutex::new(HashSet::new()))
+    }
+    fn add(&self, name: String) {
+        self.0.lock().unwrap().insert(name);
+    }
+    fn all(&self) -> Vec<String> {
+        self.0.lock().unwrap().iter().cloned().collect()
+    }
+}
+
+// Explicit "avoid this track" dismissals - permanent for the session,
+// applies to every mode.
+struct AvoidedTracks(TrackNameSet);
+// Tracks already suggested/played this session by ANY mode-refresh or
+// actual deck-change - anti-repeat for Fresh/Curveball/Randomize only
+// (mirrors REPEAT_SENSITIVE_MODES on the frontend).
+struct RecentTracks(TrackNameSet);
+
+#[tauri::command]
+fn avoid_track(state: State<AvoidedTracks>, full_name: String) {
+    state.0.add(full_name);
+}
+
+#[tauri::command]
+fn get_avoided_tracks(state: State<AvoidedTracks>) -> Vec<String> {
+    state.0.all()
+}
+
+#[tauri::command]
+fn mark_recent(state: State<RecentTracks>, full_name: String) {
+    state.0.add(full_name);
+}
+
+#[tauri::command]
+fn get_recent_tracks(state: State<RecentTracks>) -> Vec<String> {
+    state.0.all()
+}
 
 fn get_python_script_path() -> std::path::PathBuf {
     if let Ok(mut exe_path) = env::current_exe() {
@@ -130,12 +181,50 @@ async fn resize_widget_window(app: AppHandle, width: f64, height: f64) -> Result
     Ok(())
 }
 
+// The main window's native green "zoom" button doubles as macOS's fullscreen
+// toggle by default, which moves the window into its own Space. Rekordbox's
+// deck info lives in a different Space at that point, and System Events
+// can't reliably read it from there - every "waiting for track" report
+// while maximized traced back to exactly this. Removing the window's
+// full-screen collection behavior makes the zoom button fall back to a
+// plain maximize-to-screen-bounds resize instead, keeping both apps in the
+// same Space.
+#[cfg(target_os = "macos")]
+fn disable_native_fullscreen(window: &tauri::WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+
+    if let Ok(ns_window_ptr) = window.ns_window() {
+        let ns_window = ns_window_ptr as *const NSWindow;
+        if ns_window.is_null() {
+            return;
+        }
+        unsafe {
+            let ns_window: &NSWindow = &*ns_window;
+            let mut behavior = ns_window.collectionBehavior();
+            behavior.remove(NSWindowCollectionBehavior::FullScreenPrimary);
+            behavior.remove(NSWindowCollectionBehavior::FullScreenAuxiliary);
+            behavior.insert(NSWindowCollectionBehavior::FullScreenNone);
+            ns_window.setCollectionBehavior(behavior);
+        }
+    }
+}
+
 fn main() {
     tauri::Builder::default()
+        .manage(AvoidedTracks(TrackNameSet::new()))
+        .manage(RecentTracks(TrackNameSet::new()))
         .invoke_handler(tauri::generate_handler![
             get_rekordbox_tracks, get_live_track, export_playlist, get_track_view, get_trending,
-            collapse_to_widget, restore_main_window, resize_widget_window
+            collapse_to_widget, restore_main_window, resize_widget_window,
+            avoid_track, get_avoided_tracks, mark_recent, get_recent_tracks
         ])
+        .setup(|_app| {
+            #[cfg(target_os = "macos")]
+            if let Some(main_window) = _app.get_webview_window("main") {
+                disable_native_fullscreen(&main_window);
+            }
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
