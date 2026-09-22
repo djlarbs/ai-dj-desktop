@@ -82,6 +82,14 @@ export default function FloatingWidget() {
   };
 
   const handleLeave = () => {
+    // A fast drag on the resize handle can make the browser fire a genuine
+    // mouseleave on widget-root (the pointer legitimately crosses near its
+    // edge mid-drag) - without this guard that collapses the whole widget
+    // to the 72x72 icon size while the user is still actively resizing it,
+    // which is what the reported "disappears mid-drag" bug actually was
+    // (confirmed via direct reproduction: the window snapping to exactly
+    // 72x72 mid-drag before recovering to the dragged-to size).
+    if (resizingRef.current) return;
     setExpanded(false);
     setPanelHovered(false);
     resize(COLLAPSED_SIZE.width, COLLAPSED_SIZE.height);
