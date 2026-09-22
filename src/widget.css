@@ -82,18 +82,58 @@ html, body {
   display: flex;
   align-items: center;
   font-size: 13px;
+  /* Guarantees a minimum gap between the (non-shrinking, fixed-size)
+     logo+title group and the restore button even once both flanking
+     flex-1 spacers below have been squeezed to zero at small panel
+     widths - without this, the two sat flush against each other with
+     no separation, visually overlapping instead of just losing perfect
+     centering (an acceptable tradeoff at the panel's minimum size). */
+  gap: 8px;
 }
 
+/* True centering of the logo+title group between two independently-sized
+   flanking areas (the left icon-clearance padding and the right restore
+   button): both spacer and header-right grow equally (flex: 1 1 0), so the
+   naturally-sized middle group lands exactly centered between them
+   regardless of the button's actual width - same effect as the old fixed
+   28px spacer, but correct instead of coincidental. */
 .widget-panel-header-spacer {
+  flex: 1 1 0;
+}
+
+.widget-panel-header-right {
+  flex: 1 1 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.widget-panel-title-group {
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Matches .app-logo-img in theme.css exactly (main app's header icon) -
+   fixed size regardless of the widget's own resize/sizeScale, per the
+   "match the main app's header exactly" requirement. */
+.widget-panel-logo-img {
   width: 28px;
+  height: 28px;
+  object-fit: contain;
+  display: block;
 }
 
 .widget-panel-title {
-  flex: 1 1 auto;
-  text-align: center;
+  flex: 0 0 auto;
+  margin: 0;
+  /* Matches .app-title in theme.css exactly - was inheriting the header's
+     13px instead of the main app's 20px. */
+  font-size: 20px;
   font-weight: 800;
+  letter-spacing: 0.02em;
   color: var(--text, #f2f2f2);
+  white-space: nowrap;
 }
 
 .widget-restore-btn {

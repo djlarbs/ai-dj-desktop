@@ -364,10 +364,15 @@ export default function FloatingWidget() {
         >
           <div className="widget-panel-header" ref={headerRef} style={{ paddingLeft: headerIconClearance }}>
             <span className="widget-panel-header-spacer" />
-            <span className="widget-panel-title">SmartSet DJ</span>
-            <button className="widget-restore-btn" onClick={handleRestore} title="Open full window">
-              ⤢
-            </button>
+            <div className="widget-panel-title-group">
+              <img src="/app-icon.png" alt="SmartSet DJ" className="widget-panel-logo-img" />
+              <span className="widget-panel-title">SmartSet DJ</span>
+            </div>
+            <div className="widget-panel-header-right">
+              <button className="widget-restore-btn" onClick={handleRestore} title="Open full window">
+                ⤢
+              </button>
+            </div>
           </div>
 
           <div className="widget-now-playing" ref={nowPlayingRef} style={{ paddingLeft: headerIconClearance }}>
