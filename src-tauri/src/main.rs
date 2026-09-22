@@ -152,11 +152,70 @@ async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u3
 // which don't affect anything already running inside it). ---
 
 const WIDGET_COLLAPSED_SIZE: (f64, f64) = (72.0, 72.0);
+// Absolute floor so a resize can never clamp the widget down to nothing
+// even in a pathological corner case (position already invalid, tiny
+// display, etc.) - well below the JS-side RESIZE_MIN, which is the normal,
+// expected clamp; this is just the last-resort backstop.
+const WIDGET_MIN_DIMENSION: f64 = 72.0;
+
+// The widget's current monitor's work area (excludes the Dock and menu
+// bar), converted to the same logical-pixel, top-left-origin coordinate
+// space as outer_position()/set_position()/set_size() - so it can be
+// compared directly against them with no unit conversion at each call
+// site.
+fn widget_work_area_logical(window: &tauri::WebviewWindow) -> Option<(f64, f64, f64, f64)> {
+    let monitor = window.current_monitor().ok().flatten()?;
+    let scale = monitor.scale_factor();
+    let wa = monitor.work_area();
+    Some((
+        wa.position.x as f64 / scale,
+        wa.position.y as f64 / scale,
+        wa.size.width as f64 / scale,
+        wa.size.height as f64 / scale,
+    ))
+}
+
+// Shrinks (never grows) a requested size so the window's resize handle -
+// anchored at the bottom-right corner, which grows down-right from the
+// fixed top-left position during a drag-resize - can never end up past the
+// current monitor's usable work area (off the screen edge, or under the
+// Dock). Falls back to the untouched requested size if the monitor/work
+// area can't be determined, matching the command's prior behavior.
+fn clamp_size_to_work_area(window: &tauri::WebviewWindow, width: f64, height: f64) -> (f64, f64) {
+    let Ok(pos) = window.outer_position() else { return (width, height) };
+    let Some((wa_x, wa_y, wa_w, wa_h)) = widget_work_area_logical(window) else { return (width, height) };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let x = pos.x as f64 / scale;
+    let y = pos.y as f64 / scale;
+    let max_w = (wa_x + wa_w - x).max(WIDGET_MIN_DIMENSION);
+    let max_h = (wa_y + wa_h - y).max(WIDGET_MIN_DIMENSION);
+    (width.min(max_w), height.min(max_h))
+}
+
+// After a native drag-to-move (the icon's data-tauri-drag-region), repositions
+// the window if needed so its *current* size stays fully within the work
+// area - the counterpart to clamp_size_to_work_area above, which handles
+// the resize-handle direction of the same "keep it fully reachable/onscreen"
+// requirement.
+fn clamp_position_to_work_area(window: &tauri::WebviewWindow) {
+    let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) else { return };
+    let Some((wa_x, wa_y, wa_w, wa_h)) = widget_work_area_logical(window) else { return };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let x = pos.x as f64 / scale;
+    let y = pos.y as f64 / scale;
+    let w = size.width as f64 / scale;
+    let h = size.height as f64 / scale;
+    let clamped_x = x.clamp(wa_x, (wa_x + wa_w - w).max(wa_x));
+    let clamped_y = y.clamp(wa_y, (wa_y + wa_h - h).max(wa_y));
+    if (clamped_x - x).abs() > 0.5 || (clamped_y - y).abs() > 0.5 {
+        let _ = window.set_position(tauri::LogicalPosition::new(clamped_x, clamped_y));
+    }
+}
 
 #[tauri::command]
 async fn collapse_to_widget(app: AppHandle) -> Result<(), String> {
     if app.get_webview_window("widget").is_none() {
-        WebviewWindowBuilder::new(&app, "widget", WebviewUrl::App("index.html?window=widget".into()))
+        let widget = WebviewWindowBuilder::new(&app, "widget", WebviewUrl::App("index.html?window=widget".into()))
             .title("SmartSet DJ Widget")
             .inner_size(WIDGET_COLLAPSED_SIZE.0, WIDGET_COLLAPSED_SIZE.1)
             .resizable(false)
@@ -167,6 +226,13 @@ async fn collapse_to_widget(app: AppHandle) -> Result<(), String> {
             .shadow(false)
             .build()
             .map_err(|e| e.to_string())?;
+
+        let widget_for_move = widget.clone();
+        widget.on_window_event(move |event| {
+            if let tauri::WindowEvent::Moved(_) = event {
+                clamp_position_to_work_area(&widget_for_move);
+            }
+        });
     } else if let Some(widget) = app.get_webview_window("widget") {
         widget.show().map_err(|e| e.to_string())?;
     }
@@ -192,6 +258,7 @@ async fn restore_main_window(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn resize_widget_window(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
     if let Some(widget) = app.get_webview_window("widget") {
+        let (width, height) = clamp_size_to_work_area(&widget, width, height);
         widget
             .set_size(tauri::LogicalSize::new(width, height))
             .map_err(|e| e.to_string())?;
