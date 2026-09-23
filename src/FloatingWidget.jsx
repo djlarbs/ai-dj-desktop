@@ -5,6 +5,7 @@ import FilterChips from './components/FilterChips';
 import TrackList from './components/TrackList';
 import CratesBrowser from './components/CratesBrowser';
 import ResultLimitControl from './components/ResultLimitControl';
+import CrowdToggle from './components/CrowdToggle';
 import { camelotColor } from './lib/camelot';
 import { sortByBpmAscending } from './lib/sortTracks';
 
@@ -23,6 +24,9 @@ const REPEAT_SENSITIVE_MODES = ['fresh', 'curveball', 'random'];
 // them BPM-ascending instead of in scattered fetch order. Harmonic/BPM
 // Match (top-level or crate-scoped) keep their match-score order.
 const BPM_SORT_MODES = ['fresh', 'curveball', 'random'];
+// Mirrors App.jsx exactly - which modes the crowd-read (Building/Peak/
+// Cooling) toggle actually biases.
+const CROWD_AWARE_MODES = ['harmonic', 'bpm', 'curveball'];
 const WIDGET_LIMIT_OPTIONS = [10, 20, 30];
 
 const COLLAPSED_SIZE = { width: 72, height: 72 };
@@ -52,11 +56,25 @@ export default function FloatingWidget() {
   const [openCrateName, setOpenCrateName] = useState(null);
   const [openCrateParentId, setOpenCrateParentId] = useState(null);
   const [crateFilter, setCrateFilter] = useState(null);
+  // NOT currently synced with the main app - see the CrowdToggle addition
+  // below for why this is flagged as a known gap rather than silently
+  // treated as equivalent to the avoid-list/recent-tracks sharing.
+  const [crowdMode, setCrowdMode] = useState('peak');
   const [resultLimit, setResultLimit] = useState(10);
   const [expandedSize, setExpandedSize] = useState(DEFAULT_EXPANDED_SIZE);
   const [trackAreaHeight, setTrackAreaHeight] = useState(160);
 
   const busyRef = useRef(false);
+  // Remembers the most recent selectChip/openCrate call that arrived while
+  // one was already in flight, so it can run automatically the moment the
+  // current one finishes, instead of being silently dropped. Without this,
+  // the widget's own auto-refetch-on-expand (below) can still be in flight
+  // when the user immediately clicks a chip - busyRef blocks that click
+  // outright, leaving the previous (possibly unsorted, match-scored) mode's
+  // results on screen with no indication the click did nothing. Confirmed
+  // via direct reproduction: expanding then immediately clicking "Fresh"
+  // left "Harmonic Match" active with unsorted results displayed.
+  const pendingRequestRef = useRef(null);
   const recentRef = useRef(new Set());
   // "Avoid this track" (dismiss) list - was main-app-only. Backed by the
   // same Rust-side shared store as the main app's avoidedRef (see the sync
@@ -158,8 +176,23 @@ export default function FloatingWidget() {
   // See App.jsx's freshDecks - same "only once confirmed fresh" contract.
   const freshDecks = () => (decksReadyRef.current ? decks : null);
 
+  // Runs whichever selectChip/openCrate call arrived most recently while
+  // the previous one was still in flight, once that one finishes - see
+  // pendingRequestRef above for why this exists.
+  const runPendingRequest = () => {
+    const pending = pendingRequestRef.current;
+    if (!pending) return;
+    pendingRequestRef.current = null;
+    if (pending.type === 'chip') selectChip(pending.chipId);
+    else if (pending.type === 'crate') openCrate(pending.crate, pending.filterOverride);
+  };
+
   const selectChip = async (chipId) => {
-    if (busyRef.current || !chipId) return;
+    if (!chipId) return;
+    if (busyRef.current) {
+      pendingRequestRef.current = { type: 'chip', chipId };
+      return;
+    }
     setActiveChip(chipId);
     setOpenCrateId(null);
     setOpenCrateName(null);
@@ -169,6 +202,9 @@ export default function FloatingWidget() {
     busyRef.current = true;
     try {
       const args = { mode: chipId, crateId: null, limit: resultLimit, exclude: buildExclude(chipId), decks: freshDecks() };
+      if (CROWD_AWARE_MODES.includes(chipId)) {
+        args.crowdMode = crowdMode;
+      }
       const res = await invokeCommand('get_track_view', args);
       const data = JSON.parse(res);
       if (chipId === 'crates') {
@@ -184,19 +220,27 @@ export default function FloatingWidget() {
       // widget stays quiet on errors - main window already surfaces them
     } finally {
       busyRef.current = false;
+      runPendingRequest();
     }
   };
 
   const openCrate = async (crate, filterOverride) => {
-    if (busyRef.current) return;
+    if (busyRef.current) {
+      pendingRequestRef.current = { type: 'crate', crate, filterOverride };
+      return;
+    }
     const filter = filterOverride !== undefined ? filterOverride : crateFilter;
     const parentId = crate.parent_id !== undefined ? crate.parent_id : openCrateParentId;
     busyRef.current = true;
     try {
-      const res = await invokeCommand('get_track_view', {
+      const args = {
         mode: 'crates', crateId: crate.id, limit: resultLimit, exclude: Array.from(avoidedRef.current), crateFilter: filter,
         decks: freshDecks(),
-      });
+      };
+      if (CROWD_AWARE_MODES.includes(filter)) {
+        args.crowdMode = crowdMode;
+      }
+      const res = await invokeCommand('get_track_view', args);
       const data = JSON.parse(res);
       const tracks = data.tracks || [];
       // Plain crate browsing (no filter, or 'all') is unscored, same as
@@ -213,6 +257,7 @@ export default function FloatingWidget() {
       // ignore
     } finally {
       busyRef.current = false;
+      runPendingRequest();
     }
   };
 
@@ -315,6 +360,18 @@ export default function FloatingWidget() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resultLimit]);
 
+  // Re-run the current view whenever the crowd-read bias changes - mirrors
+  // App.jsx's identical effect.
+  useEffect(() => {
+    if (!expanded) return;
+    if (activeChip && CROWD_AWARE_MODES.includes(activeChip)) {
+      selectChip(activeChip);
+    } else if (activeChip === 'crates' && openCrateId && CROWD_AWARE_MODES.includes(crateFilter)) {
+      openCrate({ id: openCrateId, name: openCrateName });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [crowdMode]);
+
   const handleRestore = () => {
     invokeCommand('restore_main_window').catch(() => {});
   };
@@ -408,6 +465,7 @@ export default function FloatingWidget() {
             {!showCratesBrowser && !(openCrateName && !crateFilter) && (
               <ResultLimitControl value={resultLimit} onChange={setResultLimit} options={WIDGET_LIMIT_OPTIONS} />
             )}
+            <CrowdToggle value={crowdMode} onChange={setCrowdMode} />
           </div>
 
           <div className="widget-track-area" style={{ height: trackAreaHeight }}>
