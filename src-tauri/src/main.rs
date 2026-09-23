@@ -32,6 +32,15 @@ struct AvoidedTracks(TrackNameSet);
 // actual deck-change - anti-repeat for Fresh/Curveball/Randomize only
 // (mirrors REPEAT_SENSITIVE_MODES on the frontend).
 struct RecentTracks(TrackNameSet);
+// Tracks that have ACTUALLY played on a deck this session (only added on a
+// confirmed get_deck_state() deck-identity change, never on a track merely
+// being displayed as a suggestion) - anti-repeat for all five recommendation
+// modes (Harmonic/BPM/Fresh/Curveball/Randomize). Deliberately a separate
+// set from RecentTracks above: RecentTracks also absorbs suggestion-shown
+// entries for the repeat-sensitive three, which would wrongly exclude a
+// track from Harmonic/BPM Match just for having been displayed (never
+// played) if reused directly. Crates never consults this.
+struct PlayedTracks(TrackNameSet);
 
 #[tauri::command]
 fn avoid_track(state: State<AvoidedTracks>, full_name: String) {
@@ -50,6 +59,16 @@ fn mark_recent(state: State<RecentTracks>, full_name: String) {
 
 #[tauri::command]
 fn get_recent_tracks(state: State<RecentTracks>) -> Vec<String> {
+    state.0.all()
+}
+
+#[tauri::command]
+fn mark_played(state: State<PlayedTracks>, full_name: String) {
+    state.0.add(full_name);
+}
+
+#[tauri::command]
+fn get_played_tracks(state: State<PlayedTracks>) -> Vec<String> {
     state.0.all()
 }
 
@@ -321,11 +340,13 @@ fn main() {
     tauri::Builder::default()
         .manage(AvoidedTracks(TrackNameSet::new()))
         .manage(RecentTracks(TrackNameSet::new()))
+        .manage(PlayedTracks(TrackNameSet::new()))
         .manage(CrowdModeState::new())
         .invoke_handler(tauri::generate_handler![
             get_rekordbox_tracks, get_live_track, export_playlist, get_track_view,
             collapse_to_widget, restore_main_window, resize_widget_window,
             avoid_track, get_avoided_tracks, mark_recent, get_recent_tracks,
+            mark_played, get_played_tracks,
             set_crowd_mode, get_crowd_mode
         ])
         .setup(|_app| {

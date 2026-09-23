@@ -78,6 +78,12 @@ export default function FloatingWidget() {
   // left "Harmonic Match" active with unsorted results displayed.
   const pendingRequestRef = useRef(null);
   const recentRef = useRef(new Set());
+  // Tracks that have ACTUALLY played on a deck this session, synced from the
+  // shared Rust-side PlayedTracks store (see App.jsx's deck-change effect,
+  // the only place that ever calls mark_played) - as opposed to recentRef
+  // above which also absorbs suggestion-shown entries for the repeat-
+  // sensitive three modes. Applies to all five recommendation modes.
+  const playedRef = useRef(new Set());
   // "Avoid this track" (dismiss) list - was main-app-only. Backed by the
   // same Rust-side shared store as the main app's avoidedRef (see the sync
   // effect below and handleAvoid), so a track dismissed in either window
@@ -169,6 +175,7 @@ export default function FloatingWidget() {
 
   const buildExclude = (chipId) => {
     const set = new Set(avoidedRef.current);
+    playedRef.current.forEach((n) => set.add(n));
     if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
       recentRef.current.forEach((n) => set.add(n));
     }
@@ -322,14 +329,16 @@ export default function FloatingWidget() {
     let cancelled = false;
     const sync = async () => {
       try {
-        const [avoided, recent, remoteCrowdMode] = await Promise.all([
+        const [avoided, recent, played, remoteCrowdMode] = await Promise.all([
           invokeCommand('get_avoided_tracks'),
           invokeCommand('get_recent_tracks'),
+          invokeCommand('get_played_tracks'),
           invokeCommand('get_crowd_mode'),
         ]);
         if (cancelled) return;
         (avoided || []).forEach((name) => avoidedRef.current.add(name));
         (recent || []).forEach((name) => recentRef.current.add(name));
+        (played || []).forEach((name) => playedRef.current.add(name));
         if (remoteCrowdMode) {
           setCrowdMode((current) => (remoteCrowdMode !== current ? remoteCrowdMode : current));
         }

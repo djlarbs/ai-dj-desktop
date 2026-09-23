@@ -62,6 +62,14 @@ export default function App() {
   const recentRef = useRef(new Set());
   const lastDeckKeyRef = useRef('');
 
+  // Tracks that have ACTUALLY played on a deck this session (only added
+  // below on a confirmed deck-identity change), as opposed to recentRef
+  // above which also absorbs tracks merely displayed as a Fresh/Curveball/
+  // Randomize suggestion. Applies to all five recommendation modes so none
+  // of them ever resurface something already played - Crates is unaffected
+  // since it builds its own exclude list straight from avoidedRef.
+  const playedRef = useRef(new Set());
+
   // Explicit per-track "never show me this again this session" list (the
   // avoid/dismiss button), separate from recentRef's automatic anti-repeat:
   // avoidedRef applies to every mode including harmonic/bpm, recentRef only
@@ -78,6 +86,7 @@ export default function App() {
 
   const buildExclude = (chipId) => {
     const set = new Set(avoidedRef.current);
+    playedRef.current.forEach((n) => set.add(n));
     if (REPEAT_SENSITIVE_MODES.includes(chipId)) {
       recentRef.current.forEach((n) => set.add(n));
     }
@@ -186,14 +195,16 @@ export default function App() {
     let cancelled = false;
     const sync = async () => {
       try {
-        const [avoided, recent, remoteCrowdMode] = await Promise.all([
+        const [avoided, recent, played, remoteCrowdMode] = await Promise.all([
           invokeCommand('get_avoided_tracks'),
           invokeCommand('get_recent_tracks'),
+          invokeCommand('get_played_tracks'),
           invokeCommand('get_crowd_mode'),
         ]);
         if (cancelled) return;
         (avoided || []).forEach((name) => avoidedRef.current.add(name));
         (recent || []).forEach((name) => recentRef.current.add(name));
+        (played || []).forEach((name) => playedRef.current.add(name));
         // Functional form so this doesn't compare against a stale
         // mount-time closure value once the user (or the other window)
         // has changed it since this effect was set up.
@@ -331,6 +342,14 @@ export default function App() {
     invokeCommand('mark_recent', { fullName }).catch(() => {});
   };
 
+  // Same mirror-into-shared-store pattern as markRecent above, but for the
+  // "actually played" set - only ever called from the deck-change effect
+  // below, never from a mode just displaying a suggestion.
+  const markPlayed = (fullName) => {
+    playedRef.current.add(fullName);
+    invokeCommand('mark_played', { fullName }).catch(() => {});
+  };
+
   // Same mirror-into-shared-store pattern as handleAvoid/markRecent above -
   // updates this window's own display immediately, and pushes the change to
   // the shared Rust-side CrowdModeState so the other window's next sync
@@ -354,6 +373,7 @@ export default function App() {
       if (lastDeckIdentitiesRef.current[i] !== identity) {
         lastDeckIdentitiesRef.current[i] = identity;
         markRecent(identity);
+        markPlayed(identity);
         newEntries.push({ title: d.title, artist: d.artist, bpm: d.bpm, key: d.key, timestamp: Date.now() });
       }
     });
