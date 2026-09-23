@@ -190,6 +190,36 @@ end tell
 
 _BPM_RE = re.compile(r"^\d{2,3}\.\d{2}$")
 
+# Rekordbox's own mixer channel strip exposes a second, unrelated BPM-shaped
+# readout near each deck's MUTE button and pitch-bend display (e.g. "91.45"
+# next to "MUTE"/"MUTE", or "93.01" next to "±10") that matches _BPM_RE
+# just like the real per-track BPM next to the title/artist. The backward
+# scan in get_deck_state() treats every BPM-shaped match in the flat values
+# list as a possible deck anchor with no check on what it lands on, so those
+# channel-strip readouts get walked backward into and misread as
+# ("title", "artist") = ("MUTE", "MUTE") or ("91.45", "±10") - and since
+# slot assignment there keeps whichever match lands last in scan order, the
+# bogus channel-strip anchor (which is later in the traversal) clobbers the
+# real title. A real title/artist is never itself BPM- or pitch/percent-
+# shaped and never exactly one of Rekordbox's own short control-button
+# labels, so anchors whose backward-scanned fields match those shapes are
+# rejected outright rather than accepted as a (mis-titled) deck.
+_NON_TITLE_LABELS = {
+    "mute", "cue", "sync", "on", "off", "loop", "master", "link", "quantize",
+    "%", "±",
+}
+_PITCH_OR_PERCENT_RE = re.compile(r"^(?=.*[%±+\-])[±+\-]?\d+(\.\d+)?%?$")
+
+
+def _looks_like_title_text(s):
+    if not s:
+        return True
+    if s.lower() in _NON_TITLE_LABELS:
+        return False
+    if _BPM_RE.match(s) or _PITCH_OR_PERCENT_RE.match(s):
+        return False
+    return True
+
 
 def _run_osascript(script, timeout=1.2):
     try:
@@ -309,7 +339,12 @@ def get_deck_state():
                 j -= 1
             title = values[j].strip() if j >= 0 else ""
             key = values[i + 1].strip() if i + 1 < len(values) else ""
-            if title and title != "Not Loaded.":
+            if (
+                title
+                and title != "Not Loaded."
+                and _looks_like_title_text(title)
+                and _looks_like_title_text(artist)
+            ):
                 x = x_positions[i] if x_positions is not None and i < len(x_positions) else None
                 found.append((x, {"title": title, "artist": artist, "bpm": bpm, "key": key}))
 
