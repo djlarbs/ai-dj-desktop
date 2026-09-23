@@ -206,7 +206,23 @@ const WIDGET_MIN_DIMENSION: f64 = 72.0;
 // compared directly against them with no unit conversion at each call
 // site.
 fn widget_work_area_logical(window: &tauri::WebviewWindow) -> Option<(f64, f64, f64, f64)> {
-    let monitor = window.current_monitor().ok().flatten()?;
+    // current_monitor() finds a monitor by testing overlap with the window's
+    // CURRENT position - once a fast drag has already relocated the window
+    // far enough that it no longer overlaps any monitor at all, this returns
+    // None, which used to make the whole clamp silently give up right when
+    // it's needed most (confirmed via direct testing: a window dragged well
+    // outside the work area reports current_monitor() as None, and that
+    // None was propagated straight out of this function via `?`, defeating
+    // not just the live drag-time clamp but also the periodic safety-net
+    // check in main() that calls this same function - a stranded widget
+    // could never be recovered by either mechanism). Falling back to the
+    // primary monitor whenever current_monitor() can't place the window
+    // guarantees there's always a valid work area to clamp back into,
+    // regardless of how far off any screen the window has drifted.
+    let monitor = match window.current_monitor() {
+        Ok(Some(m)) => m,
+        _ => window.primary_monitor().ok().flatten()?,
+    };
     let scale = monitor.scale_factor();
     let wa = monitor.work_area();
     Some((
@@ -239,6 +255,22 @@ fn clamp_size_to_work_area(window: &tauri::WebviewWindow, width: f64, height: f6
 // area - the counterpart to clamp_size_to_work_area above, which handles
 // the resize-handle direction of the same "keep it fully reachable/onscreen"
 // requirement.
+//
+// This alone is NOT sufficient to guarantee the widget can't end up
+// stranded off-screen - see the periodic safety-net spawned in main() below,
+// which exists specifically because this function's caller (the Moved event)
+// is not guaranteed to fire for a drag's terminal position. Confirmed by
+// direct testing: a fast enough native drag can relocate the window with
+// ZERO WindowEvent::Moved notifications firing at all (verified via debug
+// logging - the window visibly ends up somewhere new, sometimes hundreds of
+// points outside the work area on EITHER axis, while this function is never
+// even called). That is not a bug in the clamp math here (it's symmetric and
+// correct for both axes when it runs), it's macOS/the windowing layer
+// coalescing or dropping intermediate move notifications under a fast
+// gesture, and this callback simply never got a chance to run for the
+// position the window actually settled at. The periodic check is the real
+// fix for "stranded unreachable widget" - this function stays as the
+// responsive, immediate clamp for the (common) case where Moved does fire.
 fn clamp_position_to_work_area(window: &tauri::WebviewWindow) {
     let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) else { return };
     let Some((wa_x, wa_y, wa_w, wa_h)) = widget_work_area_logical(window) else { return };
@@ -354,6 +386,28 @@ fn main() {
             if let Some(main_window) = _app.get_webview_window("main") {
                 disable_native_fullscreen(&main_window);
             }
+
+            // Safety net, independent of clamp_position_to_work_area's own
+            // Moved-event hook above: periodically re-checks the widget's
+            // position regardless of whether any move notification fired for
+            // it, and snaps it back into the work area if it's ever found
+            // outside - so a drag whose terminal position never generated a
+            // Moved event (confirmed via direct testing to be a real
+            // possibility with a fast enough drag - see the comment on
+            // clamp_position_to_work_area) can never leave the widget
+            // permanently stranded somewhere a user can't reach it. Runs
+            // even after the widget is currently hidden/not yet created
+            // (get_webview_window returns None then - simply skips that
+            // tick), so this one thread covers the widget's entire lifetime
+            // without needing to be restarted on every collapse/expand.
+            let app_handle = _app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if let Some(widget) = app_handle.get_webview_window("widget") {
+                    clamp_position_to_work_area(&widget);
+                }
+            });
+
             Ok(())
         })
         .run(tauri::generate_context!())
