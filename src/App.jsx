@@ -178,17 +178,28 @@ export default function App() {
   // with live deck polling. The shared sources of truth are the Rust-side
   // AvoidedTracks/RecentTracks state (see handleAvoid/markRecent); this
   // just keeps this window's copies fresh, one shared interval for both.
+  // Also polls crowd-mode the same way (CrowdModeState, a single scalar
+  // instead of a growing set - see handleCrowdModeChange) so switching it
+  // in one window shows up in the other within one interval, instead of
+  // each window keeping its own disconnected copy.
   useEffect(() => {
     let cancelled = false;
     const sync = async () => {
       try {
-        const [avoided, recent] = await Promise.all([
+        const [avoided, recent, remoteCrowdMode] = await Promise.all([
           invokeCommand('get_avoided_tracks'),
           invokeCommand('get_recent_tracks'),
+          invokeCommand('get_crowd_mode'),
         ]);
         if (cancelled) return;
         (avoided || []).forEach((name) => avoidedRef.current.add(name));
         (recent || []).forEach((name) => recentRef.current.add(name));
+        // Functional form so this doesn't compare against a stale
+        // mount-time closure value once the user (or the other window)
+        // has changed it since this effect was set up.
+        if (remoteCrowdMode) {
+          setCrowdMode((current) => (remoteCrowdMode !== current ? remoteCrowdMode : current));
+        }
       } catch {
         // ignore - this window's own avoid/recent tracking still works locally either way
       }
@@ -318,6 +329,15 @@ export default function App() {
   const markRecent = (fullName) => {
     recentRef.current.add(fullName);
     invokeCommand('mark_recent', { fullName }).catch(() => {});
+  };
+
+  // Same mirror-into-shared-store pattern as handleAvoid/markRecent above -
+  // updates this window's own display immediately, and pushes the change to
+  // the shared Rust-side CrowdModeState so the other window's next sync
+  // poll (within 2s) picks it up too.
+  const handleCrowdModeChange = (mode) => {
+    setCrowdMode(mode);
+    invokeCommand('set_crowd_mode', { mode }).catch(() => {});
   };
 
   // Auto-refresh whichever recommendation mode is active whenever the
@@ -477,7 +497,7 @@ export default function App() {
         {activeChip && !(activeChip === 'crates' && openCrateName && !crateFilter) && (
           <ResultLimitControl value={resultLimit} onChange={setResultLimit} />
         )}
-        <CrowdToggle value={crowdMode} onChange={setCrowdMode} />
+        <CrowdToggle value={crowdMode} onChange={handleCrowdModeChange} />
       </div>
 
       <div className="track-panel">

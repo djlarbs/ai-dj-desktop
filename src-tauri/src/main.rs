@@ -53,6 +53,29 @@ fn get_recent_tracks(state: State<RecentTracks>) -> Vec<String> {
     state.0.all()
 }
 
+// Same cross-window-shared-state rationale as TrackNameSet above, but for a
+// single scalar setting (Building/Peak/Cooling) instead of a growing set -
+// this one gets *replaced* on each change rather than accumulated into.
+// "peak" matches the frontend's own previous hardcoded default, so a fresh
+// launch behaves identically to before this existed.
+struct CrowdModeState(Mutex<String>);
+
+impl CrowdModeState {
+    fn new() -> Self {
+        Self(Mutex::new("peak".to_string()))
+    }
+}
+
+#[tauri::command]
+fn set_crowd_mode(state: State<CrowdModeState>, mode: String) {
+    *state.0.lock().unwrap() = mode;
+}
+
+#[tauri::command]
+fn get_crowd_mode(state: State<CrowdModeState>) -> String {
+    state.0.lock().unwrap().clone()
+}
+
 fn get_python_script_path() -> std::path::PathBuf {
     if let Ok(mut exe_path) = env::current_exe() {
         exe_path.pop();
@@ -298,10 +321,12 @@ fn main() {
     tauri::Builder::default()
         .manage(AvoidedTracks(TrackNameSet::new()))
         .manage(RecentTracks(TrackNameSet::new()))
+        .manage(CrowdModeState::new())
         .invoke_handler(tauri::generate_handler![
             get_rekordbox_tracks, get_live_track, export_playlist, get_track_view,
             collapse_to_widget, restore_main_window, resize_widget_window,
-            avoid_track, get_avoided_tracks, mark_recent, get_recent_tracks
+            avoid_track, get_avoided_tracks, mark_recent, get_recent_tracks,
+            set_crowd_mode, get_crowd_mode
         ])
         .setup(|_app| {
             #[cfg(target_os = "macos")]

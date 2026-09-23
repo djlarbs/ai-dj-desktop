@@ -56,9 +56,11 @@ export default function FloatingWidget() {
   const [openCrateName, setOpenCrateName] = useState(null);
   const [openCrateParentId, setOpenCrateParentId] = useState(null);
   const [crateFilter, setCrateFilter] = useState(null);
-  // NOT currently synced with the main app - see the CrowdToggle addition
-  // below for why this is flagged as a known gap rather than silently
-  // treated as equivalent to the avoid-list/recent-tracks sharing.
+  // Synced with the main app via the shared Rust-side CrowdModeState (see
+  // handleCrowdModeChange and the avoid/recent sync effect below) - matches
+  // the avoid-list/recent-tracks sharing pattern instead of being its own
+  // disconnected copy. Local default here only matters for the brief window
+  // before the first sync poll resolves.
   const [crowdMode, setCrowdMode] = useState('peak');
   const [resultLimit, setResultLimit] = useState(10);
   const [expandedSize, setExpandedSize] = useState(DEFAULT_EXPANDED_SIZE);
@@ -311,19 +313,26 @@ export default function FloatingWidget() {
   // needs to run while expanded, same as the live poll above - nothing is
   // shown (or avoid-able) while collapsed. The shared sources of truth are
   // the Rust-side AvoidedTracks/RecentTracks state (see handleAvoid/
-  // markRecent below); this just keeps this window's copies fresh.
+  // markRecent below); this just keeps this window's copies fresh. Also
+  // polls crowd-mode the same way (CrowdModeState, a single scalar instead
+  // of a growing set - see handleCrowdModeChange) so switching it in either
+  // window shows up in the other, instead of two disconnected copies.
   useEffect(() => {
     if (!expanded) return;
     let cancelled = false;
     const sync = async () => {
       try {
-        const [avoided, recent] = await Promise.all([
+        const [avoided, recent, remoteCrowdMode] = await Promise.all([
           invokeCommand('get_avoided_tracks'),
           invokeCommand('get_recent_tracks'),
+          invokeCommand('get_crowd_mode'),
         ]);
         if (cancelled) return;
         (avoided || []).forEach((name) => avoidedRef.current.add(name));
         (recent || []).forEach((name) => recentRef.current.add(name));
+        if (remoteCrowdMode) {
+          setCrowdMode((current) => (remoteCrowdMode !== current ? remoteCrowdMode : current));
+        }
       } catch {
         // ignore - this window's own avoid/recent tracking still works locally either way
       }
@@ -347,6 +356,12 @@ export default function FloatingWidget() {
   const markRecent = (fullName) => {
     recentRef.current.add(fullName);
     invokeCommand('mark_recent', { fullName }).catch(() => {});
+  };
+
+  // Same mirror-into-shared-store pattern as handleAvoid/markRecent above.
+  const handleCrowdModeChange = (mode) => {
+    setCrowdMode(mode);
+    invokeCommand('set_crowd_mode', { mode }).catch(() => {});
   };
 
   // Re-fetch when the display-count control changes.
@@ -465,7 +480,7 @@ export default function FloatingWidget() {
             {!showCratesBrowser && !(openCrateName && !crateFilter) && (
               <ResultLimitControl value={resultLimit} onChange={setResultLimit} options={WIDGET_LIMIT_OPTIONS} />
             )}
-            <CrowdToggle value={crowdMode} onChange={setCrowdMode} />
+            <CrowdToggle value={crowdMode} onChange={handleCrowdModeChange} />
           </div>
 
           <div className="widget-track-area" style={{ height: trackAreaHeight }}>
