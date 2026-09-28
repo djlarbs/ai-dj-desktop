@@ -41,3 +41,33 @@ genuine new permission request tied to the current binary.
 This will keep happening on future rebuilds until the app is signed with a
 real Apple Developer ID (a paid developer account), which gives it a
 stable signing identity that doesn't change between builds.
+
+## Known-good environment
+
+Last verified against:
+
+- macOS 26.7 (25G229)
+- Rekordbox 7.2.19.0342
+
+Last full health check: 2026-09-28, passed on commit `9eb2dcd`.
+
+If macOS or Rekordbox updates, the first thing to check is Accessibility
+permission — it can go stale even without an app rebuild (see above; the
+same silent "Waiting for track..." symptom applies):
+
+```bash
+tccutil reset Accessibility com.smartsetstudio.app
+```
+
+Then relaunch and re-grant when prompted. Once that's confirmed, check that
+the deck scrape still returns correct data:
+
+```bash
+cd src-tauri/bin && python3 -c "import rekordbox_engine as rb; print(rb.get_deck_state())"
+```
+
+(run with a track loaded on at least one deck in Rekordbox - this uses
+Terminal's own Accessibility grant, independent of the packaged app's). A
+Rekordbox update in particular can change the accessibility tree the scrape
+depends on (group 2, static text elements, the BPM-shaped anchor), so this
+is the next thing to verify even if permission itself is fine.
