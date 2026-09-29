@@ -71,3 +71,35 @@ Terminal's own Accessibility grant, independent of the packaged app's). A
 Rekordbox update in particular can change the accessibility tree the scrape
 depends on (group 2, static text elements, the BPM-shaped anchor), so this
 is the next thing to verify even if permission itself is fine.
+
+## Known issue (unconfirmed, rare): widget can end up a mismatched size after rapid drag-to-move
+
+During stress-testing of the resize-handle reconciliation fix (see git log),
+very rapid, repeated drag-to-move attempts on the collapsed widget icon
+(many synthetic drags back-to-back with minimal settle time between them)
+twice left the widget window at a mismatched size - e.g. the width from one
+resize request paired with the height from a different one, rather than a
+single consistent (width, height) pair.
+
+This was **not reproduced reliably** even with debug logging added back to
+`resize_widget_window` and under slower, smoother drag conditions - it only
+showed up twice, both times after a long, fast sequence of resize-handle
+drags immediately followed by a drag-to-move. Root cause is unconfirmed.
+
+Suspected mechanism: `handleResizeMouseDown` (in `FloatingWidget.jsx`) adds
+`window`-level `mousemove`/`mouseup` listeners for the resize drag, removed
+by `handleResizeMouseUp` when a real mouseup arrives. If a mouseup is ever
+missed or not delivered (plausible under rapid synthetic-event bursts, and
+maybe under real fast trackpad gestures too), that listener pair would leak
+and keep firing on a later, unrelated mouse drag - injecting a stray
+`resize_widget_window` call computed from stale `startX/startY/startWidth/
+startHeight` at the same time the drag-to-move's own hover-triggered resize
+call is in flight, which could explain a mismatched result if the two
+calls' responses land out of order.
+
+Not chased further since it didn't reproduce under controlled conditions.
+If it resurfaces, start by checking whether `resizingRef.current` is ever
+non-null immediately before an unrelated drag-to-move, and whether
+`handleResizeMouseUp` reliably fires for every `handleResizeMouseDown`
+(a `mouseup` that lands outside the window, or a corresponding native drag
+session, seem like the likeliest ways to miss it).

@@ -99,12 +99,30 @@ export default function FloatingWidget() {
   const controlsRef = useRef(null);
 
   const resize = (w, h) => {
-    invokeCommand('resize_widget_window', { width: w, height: h }).catch(() => {});
+    return invokeCommand('resize_widget_window', { width: w, height: h }).catch(() => null);
+  };
+
+  // Reconciles expandedSize to whatever the backend actually applied (see
+  // resize_widget_window's own comment) - only relevant to the EXPANDED
+  // state, so handleLeave's collapse-to-icon resize call below deliberately
+  // does not go through this, or the icon's 72x72 would overwrite the
+  // panel size the user actually asked for. Adopts the returned value as-is
+  // even if it's smaller than RESIZE_MIN (a genuinely tiny screen) rather
+  // than re-requesting a "corrected" size - fighting the clamp that way
+  // would just trigger another resize call, and likely another reduction,
+  // instead of settling. The functional setState form skips the update (and
+  // the re-render) entirely when the applied size matches what was already
+  // recorded, which is the common case for any resize that didn't need
+  // clamping - so this never causes a second resize call on its own.
+  const reconcileExpandedSize = (applied) => {
+    if (!applied) return;
+    const [width, height] = applied;
+    setExpandedSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
   };
 
   const handleEnter = () => {
     setExpanded(true);
-    resize(expandedSize.width, expandedSize.height);
+    resize(expandedSize.width, expandedSize.height).then(reconcileExpandedSize);
   };
 
   const handleLeave = () => {
@@ -142,7 +160,7 @@ export default function FloatingWidget() {
     const width = clamp(r.startWidth + (e.clientX - r.startX), RESIZE_MIN.width, RESIZE_MAX.width);
     const height = clamp(r.startHeight + (e.clientY - r.startY), RESIZE_MIN.height, RESIZE_MAX.height);
     setExpandedSize({ width, height });
-    resize(width, height);
+    resize(width, height).then(reconcileExpandedSize);
   };
 
   const handleResizeMouseUp = () => {

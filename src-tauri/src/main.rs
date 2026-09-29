@@ -329,15 +329,26 @@ async fn restore_main_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// Returns the size actually applied (post-clamp), not just Ok(()) - the
+// caller requested (width, height) can be reduced by clamp_size_to_work_area
+// below (e.g. the widget was parked near a screen edge with a remembered
+// panel size that no longer fits), and the frontend has no other way to
+// learn that happened. Without reporting it back, the frontend's own
+// `expandedSize` state kept believing the pre-clamp size was actually
+// applied - which is how the resize handle (positioned in CSS from that
+// same state) ended up rendered outside the real, smaller native window,
+// unreachable to any click.
 #[tauri::command]
-async fn resize_widget_window(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+async fn resize_widget_window(app: AppHandle, width: f64, height: f64) -> Result<(f64, f64), String> {
     if let Some(widget) = app.get_webview_window("widget") {
         let (width, height) = clamp_size_to_work_area(&widget, width, height);
         widget
             .set_size(tauri::LogicalSize::new(width, height))
             .map_err(|e| e.to_string())?;
+        Ok((width, height))
+    } else {
+        Ok((width, height))
     }
-    Ok(())
 }
 
 // The main window's native green "zoom" button doubles as macOS's fullscreen
