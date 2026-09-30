@@ -218,6 +218,20 @@ def _looks_like_title_text(s):
         return False
     if _BPM_RE.match(s) or _PITCH_OR_PERCENT_RE.match(s):
         return False
+    # Rekordbox's hot-cue grid exposes 16 single-letter pad labels (A-P) per
+    # deck as their own static-text elements, same as MUTE/CUE above - and a
+    # channel-strip live BPM readout (see this module's docstring on that
+    # anchor) can land next to one of these instead of MUTE, backward-scanned
+    # into e.g. ("title", "artist") = ("L", "P") the same way "MUTE"/"MUTE"
+    # was before the fix above (confirmed via direct reproduction: Deck 1
+    # stuck showing exactly that pair regardless of the real track loaded,
+    # because this false anchor's x-position landed in the same half as the
+    # real one and won the last-in-scan-order slot assignment). Checking
+    # alphabetic specifically (not any single character) keeps this targeted
+    # at that shape - a track whose title happens to be a single digit isn't
+    # the failure mode here, so it isn't rejected.
+    if len(s) == 1 and s.isalpha():
+        return False
     return True
 
 
