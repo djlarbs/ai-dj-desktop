@@ -81,6 +81,78 @@ def camelot_score(key_a, key_b):
     return 0.0
 
 
+def energy_boost_target(key):
+    """
+    The Camelot key that is `key`'s '+7 Energy Boost' target - the real
+    Camelot Easymix technique of moving 7 positions around the wheel on the
+    same letter (e.g. 5A -> 12A, 8A -> 3A via 8+7=15, 15-12=3), which jumps
+    energy upward. Wheel positions are 1-12, so this wraps with a -1/+1
+    offset rather than a plain modulo (num % 12 would map 12 -> 0, not a
+    valid Camelot number). Returns None for anything not in Camelot
+    notation.
+
+    Deliberately forward-only and NOT folded into camelot_score() above:
+    +7 is not its own inverse (adding 7 six more times cycles through all
+    12 keys before returning to the start), so "reference + 7 = candidate"
+    and "candidate + 7 = reference" are different, non-overlapping
+    relationships - only the former is "Energy Boost" (an upward move);
+    the latter would be a distinct -7/"energy drop" relationship from the
+    candidate's own perspective. camelot_score() already has settled,
+    verified behavior backing Harmonic Match/BPM/Curveball's key-relatedness
+    checks, so this new relationship gets its own function instead of
+    changing what that one returns for every existing mode.
+    """
+    parsed = parse_camelot(key)
+    if parsed is None:
+        return None
+    num, letter = parsed
+    boosted_num = ((num - 1 + 7) % 12) + 1
+    return f"{boosted_num}{letter}"
+
+
+def is_energy_boost(reference_key, candidate_key):
+    """
+    True if candidate_key is exactly reference_key's '+7 Energy Boost'
+    target (see energy_boost_target) - i.e. reference + 7 == candidate.
+    Forward-only: does not also match the reverse case (candidate + 7 ==
+    reference), which is a different relationship from the candidate's
+    perspective, not an Energy Boost from the reference's.
+    """
+    target = energy_boost_target(reference_key)
+    if target is None:
+        return False
+    candidate = parse_camelot(candidate_key)
+    if candidate is None:
+        return False
+    return f"{candidate[0]}{candidate[1]}" == target
+
+
+def energy_boost_matches(reference, library, exclude_names=None, limit=8):
+    """
+    '+7 Energy Boost' chip: a binary FILTER, not a weighted score like
+    Harmonic Match - keeps only tracks whose key is exactly the given
+    reference's '+7 Energy Boost' target. `reference` is a single deck dict
+    (whichever deck the tab's own Deck 1/Deck 2 toggle has selected), not
+    "best of all loaded decks" like the other modes - the relationship is
+    directional and only makes sense against one specific reference key at
+    a time (see is_energy_boost's docstring).
+    """
+    if not reference or not reference.get("key"):
+        return []
+    exclude_names = exclude_names or set()
+    ref_key = reference.get("key")
+    matches = []
+    for t in library:
+        name = t.get("full_name")
+        if not name or name in exclude_names:
+            continue
+        if is_energy_boost(ref_key, t.get("key")):
+            matches.append(t)
+            if len(matches) >= limit:
+                break
+    return [dict(t, match_score=0.0) for t in matches]
+
+
 def bpm_score(bpm_a, bpm_b, max_diff=BPM_MAX_DIFF):
     if not bpm_a or not bpm_b:
         return 0.0

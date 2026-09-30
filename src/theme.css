@@ -547,6 +547,11 @@ html, body {
   background: rgba(127, 180, 255, 0.12);
 }
 
+.hint-energy-boost {
+  color: #d69bff;
+  background: rgba(214, 155, 255, 0.12);
+}
+
 .avoid-btn {
   flex: 0 0 auto;
   display: inline-flex;

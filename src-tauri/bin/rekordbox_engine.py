@@ -447,22 +447,26 @@ def _resolve_deck_state(decks_override):
     return state.get("decks", []), state.get("status")
 
 
-def get_track_view(mode, crate_id=None, limit=20, exclude=None, crowd_mode=None, crate_filter=None, decks_override=None):
+def get_track_view(mode, crate_id=None, limit=20, exclude=None, crowd_mode=None, crate_filter=None, decks_override=None, target_deck=None):
     """
     Powers the filter-chip row (item 3): Harmonic Match / BPM Match / Fresh /
-    Curveball / Crates / Randomize. Purely additive - built on top of the
-    existing parse_library()/get_deck_state(), doesn't change either.
+    Curveball / Crates / Randomize / +7 Energy Boost. Purely additive - built
+    on top of the existing parse_library()/get_deck_state(), doesn't change
+    either.
 
     limit: how many ranked results to return (just a truncation point - the
     scoring/ranking in harmonic_engine is unchanged).
     exclude: full_names to skip. The frontend sends different sets per mode:
-    for fresh/curveball/random it's session "recently suggested/played"
-    tracks (anti-repetition); for every mode it also always includes the
-    user's explicitly "avoided" tracks, since dismissing a suggestion means
-    never resurface it regardless of mode.
+    for fresh/curveball/random/energy_boost it's session "recently suggested/
+    played" tracks (anti-repetition); for every mode it also always includes
+    the user's explicitly "avoided" tracks, since dismissing a suggestion
+    means never resurface it regardless of mode.
     crowd_mode: 'building' | 'peak' | 'cooling' | None - biases the BPM
-    target/window already used by harmonic_engine's existing formulas.
+    target/window already used by harmonic_engine's existing formulas. Not
+    used by energy_boost - it has its own Deck 1/Deck 2 toggle instead.
     decks_override: see _resolve_deck_state above.
+    target_deck: 1 or 2 - which loaded deck's key to compute the '+7 Energy
+    Boost' relationship against (energy_boost mode only; ignored elsewhere).
     """
     exclude_set = set(exclude or [])
 
@@ -516,6 +520,25 @@ def get_track_view(mode, crate_id=None, limit=20, exclude=None, crowd_mode=None,
         tracks = harmonic_engine.curveball_pick(decks, library, exclude_names=loaded_names | exclude_set, count=limit, crowd_mode=crowd_mode)
         return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks, decks), "deck_status": deck_status}
 
+    if mode == "energy_boost":
+        try:
+            deck_num = int(target_deck) if target_deck not in (None, "") else 1
+        except (TypeError, ValueError):
+            deck_num = 1
+        reference = next((d for d in decks if d.get("deck_number") == deck_num), None)
+        tracks = harmonic_engine.energy_boost_matches(reference, library, exclude_names=loaded_names | exclude_set, limit=limit) if reference else []
+        # Deliberately not routed through _with_transition_hints (which uses
+        # the existing camelot_score-based "Smooth blend"/"Energy jump"/
+        # "Genre switch" tags) - camelot_score doesn't recognize the +7
+        # relationship (see harmonic_engine.energy_boost_target's docstring),
+        # so every one of these results would score 0 there and get no tag
+        # at all. A fixed, distinct label instead of reusing "Energy jump"
+        # (a different, BPM/genre-driven tag used elsewhere) makes it clear
+        # why each track is actually here.
+        for t in tracks:
+            t["transition_hint"] = "Energy Boost"
+        return {"success": True, "mode": mode, "tracks": tracks, "deck_status": deck_status, "target_deck": deck_num}
+
     return {"success": False, "error": f"unknown mode: {mode}"}
 
 
@@ -533,7 +556,8 @@ if __name__ == "__main__":
             view_crowd_mode = sys.argv[6] if len(sys.argv) > 6 and sys.argv[6] else None
             view_crate_filter = sys.argv[7] if len(sys.argv) > 7 and sys.argv[7] else None
             view_decks = sys.argv[8] if len(sys.argv) > 8 and sys.argv[8] else None
-            print(json.dumps(get_track_view(view_mode, view_crate_id, view_limit, view_exclude, view_crowd_mode, view_crate_filter, view_decks)))
+            view_target_deck = sys.argv[9] if len(sys.argv) > 9 and sys.argv[9] else None
+            print(json.dumps(get_track_view(view_mode, view_crate_id, view_limit, view_exclude, view_crowd_mode, view_crate_filter, view_decks, view_target_deck)))
         else:
             fresh_tracks = parse_library(force_refresh=True)
             # "Sync Rekordbox Library" is the one user-facing action meant to

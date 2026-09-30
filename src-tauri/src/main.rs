@@ -161,7 +161,7 @@ async fn export_playlist(tracks_json: String, file_path: String) -> Result<Strin
 }
 
 #[tauri::command]
-async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u32>, exclude: Option<Vec<String>>, crowd_mode: Option<String>, crate_filter: Option<String>, decks: Option<Vec<serde_json::Value>>) -> Result<String, String> {
+async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u32>, exclude: Option<Vec<String>>, crowd_mode: Option<String>, crate_filter: Option<String>, decks: Option<Vec<serde_json::Value>>, target_deck: Option<u32>) -> Result<String, String> {
     let engine_path = get_python_script_path();
     // decks: the frontend's own already-polled deck state (only sent once its
     // live poll has confirmed at least one fresh read - see decksReadyRef in
@@ -185,6 +185,7 @@ async fn get_track_view(mode: String, crate_id: Option<String>, limit: Option<u3
         crowd_mode.unwrap_or_default(),
         crate_filter.unwrap_or_default(),
         decks_arg,
+        target_deck.map(|d| d.to_string()).unwrap_or_default(),
     ];
     run_python(args).await
 }

@@ -6,6 +6,7 @@ import TrackList from './components/TrackList';
 import CratesBrowser from './components/CratesBrowser';
 import ResultLimitControl from './components/ResultLimitControl';
 import CrowdToggle from './components/CrowdToggle';
+import DeckToggle from './components/DeckToggle';
 import { camelotColor } from './lib/camelot';
 import { sortByBpmAscending } from './lib/sortTracks';
 
@@ -19,11 +20,12 @@ import { sortByBpmAscending } from './lib/sortTracks';
 // reuse FilterChips/TrackList/CratesBrowser/ResultLimitControl and the
 // .chip styling byte-for-byte identical to the main app.
 
-const REPEAT_SENSITIVE_MODES = ['fresh', 'curveball', 'random'];
-// Fresh/Curveball/Randomize are unscored, novelty-driven picks - display
-// them BPM-ascending instead of in scattered fetch order. Harmonic/BPM
-// Match (top-level or crate-scoped) keep their match-score order.
-const BPM_SORT_MODES = ['fresh', 'curveball', 'random'];
+// Fresh/Curveball/Randomize/+7 Energy Boost are all unscored, novelty-driven
+// or filter-only picks - same anti-repeat treatment (recentRef) and BPM-
+// ascending display. Harmonic/BPM Match (top-level or crate-scoped) keep
+// their match-score order. Mirrors App.jsx exactly.
+const REPEAT_SENSITIVE_MODES = ['fresh', 'curveball', 'random', 'energy_boost'];
+const BPM_SORT_MODES = ['fresh', 'curveball', 'random', 'energy_boost'];
 // Mirrors App.jsx exactly - which modes the crowd-read (Building/Peak/
 // Cooling) toggle actually biases.
 const CROWD_AWARE_MODES = ['harmonic', 'bpm', 'curveball'];
@@ -62,6 +64,11 @@ export default function FloatingWidget() {
   // disconnected copy. Local default here only matters for the brief window
   // before the first sync poll resolves.
   const [crowdMode, setCrowdMode] = useState('peak');
+  // Which deck's key the '+7 Energy Boost' tab computes its relationship
+  // against - null means "not yet resolved" (see resolveEnergyBoostDeck).
+  // Purely local to this window, unlike crowdMode - the deck choice doesn't
+  // sync across windows.
+  const [energyBoostDeck, setEnergyBoostDeck] = useState(null);
   const [resultLimit, setResultLimit] = useState(10);
   const [expandedSize, setExpandedSize] = useState(DEFAULT_EXPANDED_SIZE);
   const [trackAreaHeight, setTrackAreaHeight] = useState(160);
@@ -203,6 +210,17 @@ export default function FloatingWidget() {
   // See App.jsx's freshDecks - same "only once confirmed fresh" contract.
   const freshDecks = () => (decksReadyRef.current ? decks : null);
 
+  // See App.jsx's resolveEnergyBoostDeck - identical logic, kept local to
+  // this window (the deck choice doesn't sync across windows).
+  const resolveEnergyBoostDeck = () => {
+    if (energyBoostDeck !== null) return energyBoostDeck;
+    const hasDeck1 = decks.some((d) => d.deck_number === 1);
+    const hasDeck2 = decks.some((d) => d.deck_number === 2);
+    const initial = hasDeck1 && !hasDeck2 ? 1 : !hasDeck1 && hasDeck2 ? 2 : 1;
+    setEnergyBoostDeck(initial);
+    return initial;
+  };
+
   // Runs whichever selectChip/openCrate call arrived most recently while
   // the previous one was still in flight, once that one finishes - see
   // pendingRequestRef above for why this exists.
@@ -210,14 +228,14 @@ export default function FloatingWidget() {
     const pending = pendingRequestRef.current;
     if (!pending) return;
     pendingRequestRef.current = null;
-    if (pending.type === 'chip') selectChip(pending.chipId);
+    if (pending.type === 'chip') selectChip(pending.chipId, pending.energyBoostDeckOverride);
     else if (pending.type === 'crate') openCrate(pending.crate, pending.filterOverride);
   };
 
-  const selectChip = async (chipId) => {
+  const selectChip = async (chipId, energyBoostDeckOverride) => {
     if (!chipId) return;
     if (busyRef.current) {
-      pendingRequestRef.current = { type: 'chip', chipId };
+      pendingRequestRef.current = { type: 'chip', chipId, energyBoostDeckOverride };
       return;
     }
     setActiveChip(chipId);
@@ -231,6 +249,9 @@ export default function FloatingWidget() {
       const args = { mode: chipId, crateId: null, limit: resultLimit, exclude: buildExclude(chipId), decks: freshDecks() };
       if (CROWD_AWARE_MODES.includes(chipId)) {
         args.crowdMode = crowdMode;
+      }
+      if (chipId === 'energy_boost') {
+        args.targetDeck = energyBoostDeckOverride ?? resolveEnergyBoostDeck();
       }
       const res = await invokeCommand('get_track_view', args);
       const data = JSON.parse(res);
@@ -391,6 +412,17 @@ export default function FloatingWidget() {
     invokeCommand('set_crowd_mode', { mode }).catch(() => {});
   };
 
+  // See App.jsx's identical handler - purely local (doesn't sync across
+  // windows), and passes the new deck explicitly rather than relying on
+  // selectChip's own resolveEnergyBoostDeck(), which would still read the
+  // stale pre-update state within this same synchronous call.
+  const handleEnergyBoostDeckChange = (deckNumber) => {
+    setEnergyBoostDeck(deckNumber);
+    if (activeChip === 'energy_boost') {
+      selectChip('energy_boost', deckNumber);
+    }
+  };
+
   // Re-fetch when the display-count control changes.
   useEffect(() => {
     if (!expanded) return;
@@ -507,7 +539,13 @@ export default function FloatingWidget() {
             {!showCratesBrowser && !(openCrateName && !crateFilter) && (
               <ResultLimitControl value={resultLimit} onChange={setResultLimit} options={WIDGET_LIMIT_OPTIONS} />
             )}
-            <CrowdToggle value={crowdMode} onChange={handleCrowdModeChange} />
+            {/* Mirrors App.jsx: deck selector replaces Crowd-Read only while
+                +7 Energy Boost is active. */}
+            {activeChip === 'energy_boost' ? (
+              <DeckToggle value={energyBoostDeck ?? 1} onChange={handleEnergyBoostDeckChange} />
+            ) : (
+              <CrowdToggle value={crowdMode} onChange={handleCrowdModeChange} />
+            )}
           </div>
 
           <div className="widget-track-area" style={{ height: trackAreaHeight }}>
@@ -551,6 +589,8 @@ export default function FloatingWidget() {
                   <div className="now-playing-empty widget-track-empty">
                     {activeChip === 'curveball' && decks.length === 0
                       ? 'Curveball needs a track playing to find a wildcard match'
+                      : activeChip === 'energy_boost' && !decks.some((d) => d.deck_number === (energyBoostDeck ?? 1))
+                      ? `+7 Energy Boost needs a track loaded on Deck ${energyBoostDeck ?? 1}`
                       : openCrateName ? 'This crate is empty' : 'No suggestions yet'}
                   </div>
                 )}

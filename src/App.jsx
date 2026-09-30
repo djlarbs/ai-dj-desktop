@@ -7,16 +7,18 @@ import ResultLimitControl from './components/ResultLimitControl';
 import JustPlayedStrip from './components/JustPlayedStrip';
 import EnergyTrajectory from './components/EnergyTrajectory';
 import CrowdToggle from './components/CrowdToggle';
+import DeckToggle from './components/DeckToggle';
 import { camelotColor } from './lib/camelot';
 import { sortByBpmAscending } from './lib/sortTracks';
 
-const REFRESHABLE_MODES = ['harmonic', 'bpm', 'fresh', 'curveball', 'random'];
-const REPEAT_SENSITIVE_MODES = ['fresh', 'curveball', 'random'];
+const REFRESHABLE_MODES = ['harmonic', 'bpm', 'fresh', 'curveball', 'random', 'energy_boost'];
+// Fresh/Curveball/Randomize/+7 Energy Boost are all unscored, novelty-driven
+// or filter-only picks - same anti-repeat treatment (recentRef) and BPM-
+// ascending display. Harmonic/BPM Match (top-level or crate-scoped) keep
+// their match-score order.
+const REPEAT_SENSITIVE_MODES = ['fresh', 'curveball', 'random', 'energy_boost'];
 const CROWD_AWARE_MODES = ['harmonic', 'bpm', 'curveball'];
-// Fresh/Curveball/Randomize are unscored, novelty-driven picks - display
-// them BPM-ascending instead of in scattered fetch order. Harmonic/BPM
-// Match (top-level or crate-scoped) keep their match-score order.
-const BPM_SORT_MODES = ['fresh', 'curveball', 'random'];
+const BPM_SORT_MODES = ['fresh', 'curveball', 'random', 'energy_boost'];
 const MAX_HISTORY = 100;
 
 const invokeCommand = async (cmd, args = {}) => {
@@ -50,6 +52,11 @@ export default function App() {
   const [history, setHistory] = useState([]);
   const [crowdMode, setCrowdMode] = useState('peak');
   const [crateFilter, setCrateFilter] = useState(null);
+  // Which deck's key the '+7 Energy Boost' tab computes its relationship
+  // against - null means "not yet resolved", so resolveEnergyBoostDeck
+  // below can tell the difference between "never opened this tab" (pick a
+  // default) and "user is on Deck 2" (keep it, even if decks change later).
+  const [energyBoostDeck, setEnergyBoostDeck] = useState(null);
 
   // Guards against overlapping python subprocess calls: rapid clicks (chips,
   // sync button, crates) with no guard were spawning multiple concurrent
@@ -100,6 +107,24 @@ export default function App() {
   // (not an empty array) is the "not confirmed yet, do your own fresh
   // lookup" signal the Python side checks for.
   const freshDecks = () => (liveSync && decksReadyRef.current ? decks : null);
+
+  // Resolves (and, the first time, persists) which deck the +7 Energy Boost
+  // tab targets: whichever deck currently has a track loaded if only one
+  // does, Deck 1 if both or neither do - then sticks with that choice via
+  // energyBoostDeck state until the user explicitly switches, rather than
+  // silently re-deriving (and potentially flipping) the target every time
+  // `decks` changes while the tab is open. Only ever called from selectChip
+  // below, and only when energyBoostDeck is still null (never opened this
+  // tab yet this session) - an explicit deck switch goes straight to
+  // selectChip with an override instead (see handleEnergyBoostDeckChange).
+  const resolveEnergyBoostDeck = () => {
+    if (energyBoostDeck !== null) return energyBoostDeck;
+    const hasDeck1 = decks.some((d) => d.deck_number === 1);
+    const hasDeck2 = decks.some((d) => d.deck_number === 2);
+    const initial = hasDeck1 && !hasDeck2 ? 1 : !hasDeck1 && hasDeck2 ? 2 : 1;
+    setEnergyBoostDeck(initial);
+    return initial;
+  };
 
   const fetchTracks = async () => {
     if (busyRef.current) return;
@@ -224,7 +249,7 @@ export default function App() {
   }, []);
 
   // --- item 3 handlers (new, additive) ---
-  const selectChip = async (chipId) => {
+  const selectChip = async (chipId, energyBoostDeckOverride) => {
     if (busyRef.current) return;
     setActiveChip(chipId);
     setOpenCrateName(null);
@@ -242,6 +267,9 @@ export default function App() {
       const args = { mode: chipId, crateId: null, limit: resultLimit, exclude: buildExclude(chipId), decks: freshDecks() };
       if (CROWD_AWARE_MODES.includes(chipId)) {
         args.crowdMode = crowdMode;
+      }
+      if (chipId === 'energy_boost') {
+        args.targetDeck = energyBoostDeckOverride ?? resolveEnergyBoostDeck();
       }
       const res = await invokeCommand('get_track_view', args);
       const data = JSON.parse(res);
@@ -357,6 +385,20 @@ export default function App() {
   const handleCrowdModeChange = (mode) => {
     setCrowdMode(mode);
     invokeCommand('set_crowd_mode', { mode }).catch(() => {});
+  };
+
+  // Purely local (unlike crowd mode, this doesn't sync across windows) -
+  // updates the remembered choice and, if the tab is already open, refetches
+  // immediately with the new deck passed explicitly. Passing it explicitly
+  // rather than relying on selectChip's own resolveEnergyBoostDeck() avoids
+  // a stale read: energyBoostDeck state hasn't actually updated yet at this
+  // point in the same synchronous call (setState is async), so
+  // resolveEnergyBoostDeck() here would still see the OLD value.
+  const handleEnergyBoostDeckChange = (deckNumber) => {
+    setEnergyBoostDeck(deckNumber);
+    if (activeChip === 'energy_boost') {
+      selectChip('energy_boost', deckNumber);
+    }
   };
 
   // Auto-refresh whichever recommendation mode is active whenever the
@@ -517,7 +559,14 @@ export default function App() {
         {activeChip && !(activeChip === 'crates' && openCrateName && !crateFilter) && (
           <ResultLimitControl value={resultLimit} onChange={setResultLimit} />
         )}
-        <CrowdToggle value={crowdMode} onChange={handleCrowdModeChange} />
+        {/* Deck selector replaces Crowd-Read only while +7 Energy Boost is
+            active - every other mode (including when nothing is selected)
+            keeps the normal Building/Peak/Cooling toggle. */}
+        {activeChip === 'energy_boost' ? (
+          <DeckToggle value={energyBoostDeck ?? 1} onChange={handleEnergyBoostDeckChange} />
+        ) : (
+          <CrowdToggle value={crowdMode} onChange={handleCrowdModeChange} />
+        )}
       </div>
 
       <div className="track-panel">
@@ -579,6 +628,8 @@ export default function App() {
               <p style={{ padding: '0 16px 14px', color: '#8a8a8a', fontSize: 13 }}>
                 {activeChip === 'curveball' && decks.length === 0
                   ? 'Curveball needs a track playing to find a wildcard match'
+                  : activeChip === 'energy_boost' && !decks.some((d) => d.deck_number === (energyBoostDeck ?? 1))
+                  ? `+7 Energy Boost needs a track loaded on Deck ${energyBoostDeck ?? 1}`
                   : openCrateName ? 'This crate is empty' : 'No tracks found'}
               </p>
             )}

@@ -5,6 +5,7 @@ const CHIPS = [
   { id: 'curveball', label: 'Curveball' },
   { id: 'crates', label: 'Crates' },
   { id: 'random', label: 'Randomize' },
+  { id: 'energy_boost', label: '+7 Energy Boost' },
 ];
 
 export default function FilterChips({ active, onSelect, children }) {
