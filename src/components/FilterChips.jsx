@@ -8,6 +8,11 @@ const CHIPS = [
   { id: 'energy_boost', label: '+7 Energy Boost' },
 ];
 
+// Single source of truth for chip id -> display label, so any UI that needs
+// to show a mode's name (e.g. the results-panel header) doesn't fall back to
+// rendering the raw id.
+export const CHIP_LABELS = Object.fromEntries(CHIPS.map((c) => [c.id, c.label]));
+
 export default function FilterChips({ active, onSelect, children }) {
   return (
     <div className="chip-row">

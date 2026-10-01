@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './theme.css';
-import FilterChips from './components/FilterChips';
+import FilterChips, { CHIP_LABELS } from './components/FilterChips';
 import TrackList from './components/TrackList';
 import CratesBrowser from './components/CratesBrowser';
 import ResultLimitControl from './components/ResultLimitControl';
@@ -556,7 +556,7 @@ export default function App() {
             only applies to curated/ranked views, so it's hidden here. A
             crate's own Harmonic/BPM filter is still a ranked subset, so it
             keeps the control like the top-level chips do. */}
-        {activeChip && !(activeChip === 'crates' && openCrateName && !crateFilter) && (
+        {activeChip && !showCratesBrowser && !(openCrateName && !crateFilter) && (
           <ResultLimitControl value={resultLimit} onChange={setResultLimit} />
         )}
         {/* Deck selector replaces Crowd-Read only while +7 Energy Boost is
@@ -575,7 +575,7 @@ export default function App() {
             {openCrateName
               ? openCrateName
               : activeChip
-                ? `${activeChip} (${visibleTracks.length})`
+                ? `${CHIP_LABELS[activeChip] ?? activeChip} (${visibleTracks.length})`
                 : `Library Tracks (${tracks.length})`}
           </h2>
         </div>
