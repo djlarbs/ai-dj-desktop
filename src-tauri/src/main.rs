@@ -1,5 +1,6 @@
 use std::process::Command;
 use std::env;
+use std::fs;
 use std::sync::Mutex;
 use std::collections::HashSet;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -70,6 +71,42 @@ fn mark_played(state: State<PlayedTracks>, full_name: String) {
 #[tauri::command]
 fn get_played_tracks(state: State<PlayedTracks>) -> Vec<String> {
     state.0.all()
+}
+
+// ~200KB cap - a crash loop (or a user leaving the app running for weeks)
+// shouldn't let this grow forever. Same ~/.smartset_studio directory the
+// Python side already uses for its own caches, kept independent of it
+// (plain text, not JSON) since this needs to survive even if Python itself
+// is what's misbehaving.
+const CRASH_LOG_MAX_BYTES: usize = 200 * 1024;
+
+fn crash_log_path() -> std::path::PathBuf {
+    let home = env::var("HOME").unwrap_or_default();
+    std::path::Path::new(&home).join(".smartset_studio").join("crash.log")
+}
+
+// `entry` is a single pre-formatted JSON line built on the JS side (see
+// ErrorBoundary.jsx's logCrash) - this just appends it and trims from the
+// front once the file gets too big, keeping only whole lines so the file
+// never contains a truncated half-entry.
+#[tauri::command]
+fn log_crash(entry: String) {
+    let path = crash_log_path();
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let mut existing = fs::read_to_string(&path).unwrap_or_default();
+    existing.push_str(&entry);
+    existing.push('\n');
+    if existing.len() > CRASH_LOG_MAX_BYTES {
+        let drop_from = existing.len() - CRASH_LOG_MAX_BYTES;
+        let keep_from = existing[drop_from..]
+            .find('\n')
+            .map(|i| drop_from + i + 1)
+            .unwrap_or(drop_from);
+        existing = existing[keep_from..].to_string();
+    }
+    let _ = fs::write(&path, existing);
 }
 
 // Same cross-window-shared-state rationale as TrackNameSet above, but for a
@@ -391,7 +428,8 @@ fn main() {
             collapse_to_widget, restore_main_window, resize_widget_window,
             avoid_track, get_avoided_tracks, mark_recent, get_recent_tracks,
             mark_played, get_played_tracks,
-            set_crowd_mode, get_crowd_mode
+            set_crowd_mode, get_crowd_mode,
+            log_crash
         ])
         .setup(|_app| {
             #[cfg(target_os = "macos")]
