@@ -57,9 +57,17 @@ def parse_library(force_refresh=False):
 def _parse_library_fresh():
     try:
         from pyrekordbox import Rekordbox6Database
+        from pyrekordbox.db6.tables import DjmdContent
+        from sqlalchemy.orm import joinedload
         db = Rekordbox6Database()
         tracks = []
-        for content in db.get_content():
+        # get_content() returns a live SQLAlchemy Query, and Artist/Key are
+        # lazy-loaded relationships by default - iterating 41k+ rows without
+        # this was firing one extra SELECT per row per relationship (~2.4s on
+        # Artist alone, ~0.2s on Key, measured directly). joinedload collapses
+        # that into the single query below.
+        query = db.get_content().options(joinedload(DjmdContent.Artist), joinedload(DjmdContent.Key))
+        for content in query:
             title = content.Title or ""
             # An untagged Artist in Rekordbox used to silently drop the whole
             # track from the library - fall back to a placeholder instead so
