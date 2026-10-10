@@ -9,17 +9,24 @@ import CrowdToggle from './components/CrowdToggle';
 import DeckToggle from './components/DeckToggle';
 import { camelotColor } from './lib/camelot';
 import { sortByBpmAscending } from './lib/sortTracks';
+import useDeckPlayedTracker from './lib/useDeckPlayedTracker';
 
-// Standalone window/entry point (see main.tsx) - deliberately does not
-// import or share any state with App.jsx. It makes its own independent
-// calls to the same existing backend commands rather than touching the
-// main window's polling/state at all, so nothing here can affect the main
-// app's already-working behavior.
+// Standalone window/entry point (see main.tsx) - independent React state
+// from App.jsx (own decks/activeChip/etc., own JS runtime), making its own
+// calls to the same existing backend commands. The one exception is
+// useDeckPlayedTracker: deck polling and played-track marking used to be
+// duplicated here (incompletely - this file never actually called
+// mark_played), which is what let a track play in widget mode without ever
+// being excluded. Both windows now share that one piece of logic instead of
+// each maintaining their own copy of it.
 //
 // Imports theme.css (in addition to widget.css) so the expanded panel can
 // reuse FilterChips/TrackList/CratesBrowser/ResultLimitControl and the
 // .chip styling byte-for-byte identical to the main app.
 
+// Mirrors App.jsx exactly - which modes get refreshed when the playing
+// track changes.
+const REFRESHABLE_MODES = ['harmonic', 'bpm', 'fresh', 'curveball', 'random', 'energy_boost'];
 // Fresh/Curveball/Randomize/+7 Energy Boost are all unscored, novelty-driven
 // or filter-only picks - same anti-repeat treatment (recentRef) and BPM-
 // ascending display. Harmonic/BPM Match (top-level or crate-scoped) keep
@@ -85,11 +92,11 @@ export default function FloatingWidget() {
   // left "Harmonic Match" active with unsorted results displayed.
   const pendingRequestRef = useRef(null);
   const recentRef = useRef(new Set());
-  // Tracks that have ACTUALLY played on a deck this session, synced from the
-  // shared Rust-side PlayedTracks store (see App.jsx's deck-change effect,
-  // the only place that ever calls mark_played) - as opposed to recentRef
-  // above which also absorbs suggestion-shown entries for the repeat-
-  // sensitive three modes. Applies to all five recommendation modes.
+  // Tracks that have ACTUALLY played on a deck this session (added by this
+  // window's own useDeckPlayedTracker call below on a confirmed deck-
+  // identity change, same as App.jsx), as opposed to recentRef above which
+  // also absorbs suggestion-shown entries for the repeat-sensitive modes.
+  // Applies to all six recommendation modes.
   const playedRef = useRef(new Set());
   // "Avoid this track" (dismiss) list - was main-app-only. Backed by the
   // same Rust-side shared store as the main app's avoidedRef (see the sync
@@ -319,45 +326,53 @@ export default function FloatingWidget() {
     setOpenCrateParentId(null);
   };
 
-  // Own lightweight polling, only while actually expanded/visible.
+  // Live deck polling and per-deck played-track marking now live in
+  // useDeckPlayedTracker (see handleDecksChanged below and the hook call
+  // further down, after markRecent/markPlayed are defined - it references
+  // them by name) - unlike before, this runs whenever the widget window is
+  // visible, collapsed or expanded,
+  // not just while the panel is hover-expanded. Rust's own get_live_track
+  // visibility check already skips the AppleScript round trip whenever this
+  // window isn't the visible one, so there's no extra per-cycle cost while
+  // hidden behind the main window - same mechanism the main window's own
+  // poll already relies on in reverse.
+  //
+  // Refetching the active mode's results on expand is a separate, narrower
+  // concern (results can be stale from sitting collapsed) - kept as its own
+  // effect so it isn't tangled up with the always-on poll above.
   useEffect(() => {
     if (!expanded) return;
-    let cancelled = false;
-    decksReadyRef.current = false;
-
-    const poll = async () => {
-      try {
-        const res = await invokeCommand('get_live_track');
-        if (cancelled) return;
-        const data = JSON.parse(res);
-        // Rust returns this instead of polling when this window isn't
-        // visible - shouldn't happen while expanded, but mirrors App.jsx's
-        // guard defensively.
-        if (data.skipped) return;
-        if (data.success && data.decks) {
-          setDecks(data.decks);
-          decksReadyRef.current = true;
-        }
-        setDeckStatus(data.deck_status || null);
-      } catch {
-        // ignore
-      }
-    };
-
-    poll();
     if (activeChip && !openCrateName) selectChip(activeChip);
-    const interval = setInterval(poll, 2000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expanded]);
 
+  // Mirrors App.jsx's handleDecksChanged: refresh whichever recommendation
+  // mode is active whenever the playing track actually changes. Satisfies
+  // "refresh the active mode when a track is newly marked while expanded" -
+  // while collapsed there's no visible list to refresh, so this is a no-op
+  // beyond keeping `decks`/playedRef correct for whenever the panel is next
+  // expanded.
+  const handleDecksChanged = () => {
+    // Gated on `expanded` - nothing is visible while collapsed, so there's
+    // no list to refresh yet; the effect above already refetches once on
+    // the next expand, using decks/playedRef this hook kept current the
+    // whole time it was collapsed.
+    if (!expanded) return;
+    if (activeChip && REFRESHABLE_MODES.includes(activeChip)) {
+      selectChip(activeChip);
+    } else if (activeChip === 'crates' && openCrateId && REFRESHABLE_MODES.includes(crateFilter)) {
+      openCrate({ id: openCrateId, name: openCrateName });
+    }
+  };
+
   // Pull in whatever's been avoided or marked recent from the OTHER window
   // (main app) into this window's local avoidedRef/recentRef caches. Only
-  // needs to run while expanded, same as the live poll above - nothing is
-  // shown (or avoid-able) while collapsed. The shared sources of truth are
+  // needs to run while expanded (unlike the deck poll above, which now runs
+  // regardless) - nothing is shown (or avoid-able) while collapsed, and
+  // useDeckPlayedTracker's own "already in playedRef" check only matters at
+  // the moment this window resumes being the visible one, by which point
+  // this sync has long since caught up from whatever ran right before.
+  // The shared sources of truth are
   // the Rust-side AvoidedTracks/RecentTracks state (see handleAvoid/
   // markRecent below); this just keeps this window's copies fresh. Also
   // polls crowd-mode the same way (CrowdModeState, a single scalar instead
@@ -405,6 +420,37 @@ export default function FloatingWidget() {
     recentRef.current.add(fullName);
     invokeCommand('mark_recent', { fullName }).catch(() => {});
   };
+
+  // Same mirror-into-shared-store pattern as markRecent above, but for the
+  // "actually played" set - only ever called from useDeckPlayedTracker
+  // below, never from a mode just displaying a suggestion. Mirrors
+  // App.jsx's identical helper.
+  const markPlayed = (fullName) => {
+    playedRef.current.add(fullName);
+    invokeCommand('mark_played', { fullName }).catch(() => {});
+  };
+
+  // markRecent/markPlayed must be declared above this call - they're
+  // referenced by name in the object below, and as const declarations
+  // they're only accessible after their own declaration runs (temporal
+  // dead zone). Calling this earlier in the file crashed the widget's
+  // render on every mount with "Cannot access 'markPlayed' before
+  // initialization" - confirmed via direct reproduction of the same
+  // reference shape in isolation - which is why the widget window existed
+  // (Rust-side collapse_to_widget worked fine) but painted nothing at all
+  // (transparent window, uncaught render error, nothing ever committed).
+  useDeckPlayedTracker({
+    enabled: true,
+    setDecks,
+    setDeckStatus,
+    setError: () => {}, // widget stays quiet on errors - main window already surfaces them
+    decksReadyRef,
+    playedRef,
+    markPlayed,
+    markRecent,
+    onDecksChanged: handleDecksChanged,
+    // no onNewPlay - the widget has no JUST PLAYED history display
+  });
 
   // Same mirror-into-shared-store pattern as handleAvoid/markRecent above.
   const handleCrowdModeChange = (mode) => {

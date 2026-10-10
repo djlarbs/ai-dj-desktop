@@ -10,6 +10,7 @@ import CrowdToggle from './components/CrowdToggle';
 import DeckToggle from './components/DeckToggle';
 import { camelotColor } from './lib/camelot';
 import { sortByBpmAscending } from './lib/sortTracks';
+import useDeckPlayedTracker from './lib/useDeckPlayedTracker';
 
 const REFRESHABLE_MODES = ['harmonic', 'bpm', 'fresh', 'curveball', 'random', 'energy_boost'];
 // Fresh/Curveball/Randomize/+7 Energy Boost are all unscored, novelty-driven
@@ -64,17 +65,16 @@ export default function App() {
   const busyRef = useRef(false);
 
   // Session-level "already suggested/played" tracker for the variety modes
-  // (fresh/curveball/random) so they don't keep resurfacing the same picks,
-  // and the last-seen deck fingerprint used to detect a track change.
+  // (fresh/curveball/random) so they don't keep resurfacing the same picks.
   const recentRef = useRef(new Set());
-  const lastDeckKeyRef = useRef('');
 
-  // Tracks that have ACTUALLY played on a deck this session (only added
-  // below on a confirmed deck-identity change), as opposed to recentRef
-  // above which also absorbs tracks merely displayed as a Fresh/Curveball/
-  // Randomize suggestion. Applies to all five recommendation modes so none
-  // of them ever resurface something already played - Crates is unaffected
-  // since it builds its own exclude list straight from avoidedRef.
+  // Tracks that have ACTUALLY played on a deck this session (only added by
+  // useDeckPlayedTracker below on a confirmed deck-identity change), as
+  // opposed to recentRef above which also absorbs tracks merely displayed as
+  // a Fresh/Curveball/Randomize suggestion. Applies to all six
+  // recommendation modes so none of them ever resurface something already
+  // played - Crates is unaffected since it builds its own exclude list
+  // straight from avoidedRef.
   const playedRef = useRef(new Set());
 
   // Explicit per-track "never show me this again this session" list (the
@@ -82,7 +82,6 @@ export default function App() {
   // avoidedRef applies to every mode including harmonic/bpm, recentRef only
   // to the variety modes above.
   const avoidedRef = useRef(new Set());
-  const lastDeckIdentitiesRef = useRef([]);
 
   // True once this liveSync session's poll has confirmed at least one fresh
   // deck read - only then is `decks` state trusted as a stand-in for a
@@ -156,62 +155,10 @@ export default function App() {
     fetchTracks();
   }, []);
 
-  useEffect(() => {
-    if (!liveSync) return;
-
-    let cancelled = false;
-    let timeoutId = null;
-    let missCount = 0;
-    decksReadyRef.current = false;
-
-    const poll = async () => {
-      try {
-        const res = await invokeCommand('get_live_track');
-        if (cancelled) return;
-        const data = JSON.parse(res);
-        // The Rust side returns this instead of actually polling when this
-        // window is hidden (e.g. collapsed behind the widget) - nothing to
-        // do here; leave decks/missCount exactly as they were so the last
-        // known state is what reappears the moment the window is shown
-        // again, and the very next real tick (<=2s later) refreshes it.
-        if (data.skipped) return;
-        setDeckStatus(data.deck_status || null);
-        if (data.success && data.decks && data.decks.length > 0) {
-          missCount = 0;
-          decksReadyRef.current = true;
-          setDecks(data.decks);
-          setError(null);
-        } else if (data.error) {
-          // Inconclusive (e.g. a real AppleScript failure) - don't let a
-          // mode silently reuse stale/wrong deck state off the back of this.
-          setError(data.error);
-        } else {
-          // success but no deck detected (e.g. transient AppleScript miss) -
-          // don't leave stale tracks on screen indefinitely
-          missCount += 1;
-          if (missCount >= 3) {
-            // 3 consecutive misses is treated as a confirmed "nothing
-            // loaded" rather than a transient blip - safe to trust as a
-            // mode's own deck state too, same as an actual read above.
-            decksReadyRef.current = true;
-            setDecks([]);
-          }
-        }
-      } catch (e) {
-        if (!cancelled) {
-          setError("Permission denied reading Rekordbox session. Grant Full Disk Access in macOS Privacy Settings.");
-        }
-      } finally {
-        if (!cancelled) timeoutId = setTimeout(poll, 2000);
-      }
-    };
-
-    timeoutId = setTimeout(poll, 0);
-    return () => {
-      cancelled = true;
-      clearTimeout(timeoutId);
-    };
-  }, [liveSync]);
+  // The live poll itself (get_live_track on a ~2s cadence, decks/deckStatus
+  // state, decksReadyRef, and per-deck played-track marking) now lives in
+  // useDeckPlayedTracker, called below once markPlayed/markRecent/selectChip/
+  // openCrate are in scope - see that call site for the full wiring.
 
   // Pull in whatever's been avoided or marked recent from the OTHER window
   // (main app or widget) into this window's local avoidedRef/recentRef
@@ -408,41 +355,37 @@ export default function App() {
     }
   };
 
-  // Auto-refresh whichever recommendation mode is active whenever the
-  // playing track actually changes (compared against the previous poll's
-  // deck state - the polling loop above is untouched, this just reacts to
-  // the decks state it already produces). Also records every track that's
-  // actually played into the session's "recent" set for anti-repetition.
-  useEffect(() => {
-    // Per-deck identity comparison (not just the combined key) so a history
-    // entry is logged for whichever specific deck actually changed track.
-    const newEntries = [];
-    decks.forEach((d, i) => {
-      const identity = `${d.title} - ${d.artist}`;
-      if (lastDeckIdentitiesRef.current[i] !== identity) {
-        lastDeckIdentitiesRef.current[i] = identity;
-        markRecent(identity);
-        markPlayed(identity);
-        newEntries.push({ title: d.title, artist: d.artist, bpm: d.bpm, key: d.key, timestamp: Date.now() });
-      }
-    });
-    if (newEntries.length > 0) {
-      setHistory((prev) => [...prev, ...newEntries].slice(-MAX_HISTORY));
+  // Live deck polling (get_live_track on a ~2s cadence) and per-deck
+  // played-track marking both live in useDeckPlayedTracker now - see its
+  // own comment for why this used to be App.jsx-only logic and what that
+  // broke in widget mode. These two callbacks reproduce exactly what used
+  // to run inline in the old effect here: refresh whichever recommendation
+  // mode is active whenever the playing track actually changes, and log
+  // every genuinely new play into the session's JUST PLAYED history.
+  const handleDecksChanged = () => {
+    if (activeChip && REFRESHABLE_MODES.includes(activeChip)) {
+      selectChip(activeChip);
+    } else if (activeChip === 'crates' && openCrateId && REFRESHABLE_MODES.includes(crateFilter)) {
+      openCrate({ id: openCrateId, name: openCrateName });
     }
+  };
 
-    const key = decks.map((d) => `${d.title} - ${d.artist}`).join('|');
-    const changed = key !== lastDeckKeyRef.current;
-    lastDeckKeyRef.current = key;
+  const handleNewPlay = (entry) => {
+    setHistory((prev) => [...prev, entry].slice(-MAX_HISTORY));
+  };
 
-    if (changed) {
-      if (activeChip && REFRESHABLE_MODES.includes(activeChip)) {
-        selectChip(activeChip);
-      } else if (activeChip === 'crates' && openCrateId && REFRESHABLE_MODES.includes(crateFilter)) {
-        openCrate({ id: openCrateId, name: openCrateName });
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [decks]);
+  useDeckPlayedTracker({
+    enabled: liveSync,
+    setDecks,
+    setDeckStatus,
+    setError,
+    decksReadyRef,
+    playedRef,
+    markPlayed,
+    markRecent,
+    onDecksChanged: handleDecksChanged,
+    onNewPlay: handleNewPlay,
+  });
 
   // Re-run the current view whenever the display-count control changes.
   useEffect(() => {
