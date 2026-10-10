@@ -202,6 +202,24 @@ html, body {
   min-height: 0;
 }
 
+/* Mirrors theme.css's .track-panel-header h2 (size/weight/uppercase/
+   letter-spacing), but single-line with ellipsis truncation instead of
+   wrapping - the panel is much narrower than the main app's track panel,
+   and a long crate name or "+7 ENERGY BOOST (20)" label must not wrap or
+   push the track list down. */
+.widget-track-area-header {
+  flex: 0 0 auto;
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .widget-track-empty {
   flex: 0 0 auto;
   padding: 0 4px;

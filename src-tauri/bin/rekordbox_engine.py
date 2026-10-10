@@ -68,21 +68,23 @@ def _parse_library_fresh():
         # that into the single query below.
         query = db.get_content().options(joinedload(DjmdContent.Artist), joinedload(DjmdContent.Key))
         for content in query:
-            title = content.Title or ""
-            # An untagged Artist in Rekordbox used to silently drop the whole
-            # track from the library - fall back to a placeholder instead so
-            # it stays in counts, Harmonic/BPM matching, and every pool.
+            # An untagged Title or Artist in Rekordbox used to silently drop
+            # the whole track (Title) or misrepresent it (Artist) - fall back
+            # to a placeholder for both, the same way, so a real, analyzed
+            # track (confirmed via its file path/BPM/key - not a ghost row)
+            # stays in counts, Harmonic/BPM matching, and every pool instead
+            # of vanishing.
+            title = content.Title or "Untitled"
             artist = (content.Artist.Name if content.Artist else "") or "Unknown Artist"
             bpm_raw = content.BPM or 0
             key = content.Key.ScaleName if content.Key else "N/A"
-            if title:
-                tracks.append({
-                    "title": title,
-                    "artist": artist,
-                    "bpm": round(bpm_raw / 100.0, 1),
-                    "key": key,
-                    "full_name": f"{title} - {artist}",
-                })
+            tracks.append({
+                "title": title,
+                "artist": artist,
+                "bpm": round(bpm_raw / 100.0, 1),
+                "key": key,
+                "full_name": f"{title} - {artist}",
+            })
         return tracks
     except Exception:
         return _parse_xml_fallback()
@@ -105,18 +107,17 @@ def _parse_xml_fallback():
             return []
         tracks = []
         for track in collection.findall("TRACK"):
-            title = track.attrib.get("Name", "")
+            title = track.attrib.get("Name", "") or "Untitled"
             artist = track.attrib.get("Artist", "") or "Unknown Artist"
             bpm = float(track.attrib.get("AverageBpm", 0.0))
             key = track.attrib.get("Tonality", "N/A")
-            if title:
-                tracks.append({
-                    "title": title,
-                    "artist": artist,
-                    "bpm": round(bpm, 1),
-                    "key": key,
-                    "full_name": f"{title} - {artist}",
-                })
+            tracks.append({
+                "title": title,
+                "artist": artist,
+                "bpm": round(bpm, 1),
+                "key": key,
+                "full_name": f"{title} - {artist}",
+            })
         return tracks
     except Exception:
         return []
@@ -509,7 +510,12 @@ def get_track_view(mode, crate_id=None, limit=20, exclude=None, crowd_mode=None,
                 # than the user-facing result-count limit, which only makes
                 # sense for a curated/ranked subset like Harmonic/BPM Match.
                 tracks = [t for t in crate_tracks if t.get("full_name") not in exclude_set]
-            return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks, decks)}
+            # The crate's true total size, independent of any crate_filter's
+            # own limit/scoring - this is what the header count should show
+            # ("LATIN POP (250)"), matching Rekordbox's own playlist size
+            # rather than however many of the (possibly filtered/limited)
+            # results happen to be in `tracks` above.
+            return {"success": True, "mode": mode, "tracks": _with_transition_hints(tracks, decks), "crate_total": len(crate_tracks)}
         return {"success": True, "mode": mode, "crates": library_extras.list_crates()}
 
     library = library_extras.enrich_tracks(parse_library())

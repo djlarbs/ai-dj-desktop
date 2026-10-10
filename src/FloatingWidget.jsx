@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './theme.css';
 import './widget.css';
-import FilterChips from './components/FilterChips';
+import FilterChips, { CHIP_LABELS } from './components/FilterChips';
 import TrackList from './components/TrackList';
 import CratesBrowser from './components/CratesBrowser';
 import ResultLimitControl from './components/ResultLimitControl';
@@ -64,6 +64,9 @@ export default function FloatingWidget() {
   const [openCrateId, setOpenCrateId] = useState(null);
   const [openCrateName, setOpenCrateName] = useState(null);
   const [openCrateParentId, setOpenCrateParentId] = useState(null);
+  // Mirrors App.jsx's openCrateTotal - the crate's true total size from
+  // get_track_view's crate_total, independent of crateFilter's own limit.
+  const [openCrateTotal, setOpenCrateTotal] = useState(null);
   const [crateFilter, setCrateFilter] = useState(null);
   // Synced with the main app via the shared Rust-side CrowdModeState (see
   // handleCrowdModeChange and the avoid/recent sync effect below) - matches
@@ -249,6 +252,7 @@ export default function FloatingWidget() {
     setOpenCrateId(null);
     setOpenCrateName(null);
     setOpenCrateParentId(null);
+    setOpenCrateTotal(null);
     setCrateFilter(null);
     setCurrentFolderId(null);
     busyRef.current = true;
@@ -307,6 +311,7 @@ export default function FloatingWidget() {
       setOpenCrateId(crate.id);
       setOpenCrateName(crate.name);
       setOpenCrateParentId(parentId);
+      setOpenCrateTotal(typeof data.crate_total === 'number' ? data.crate_total : null);
       setCrateFilter(filter);
     } catch {
       // ignore
@@ -321,6 +326,7 @@ export default function FloatingWidget() {
   const backFromCrate = () => {
     setOpenCrateName(null);
     setOpenCrateId(null);
+    setOpenCrateTotal(null);
     setCrateFilter(null);
     setCurrentFolderId(openCrateParentId === 'root' ? null : openCrateParentId);
     setOpenCrateParentId(null);
@@ -595,6 +601,20 @@ export default function FloatingWidget() {
           </div>
 
           <div className="widget-track-area" style={{ height: trackAreaHeight }}>
+            {/* Mirrors App.jsx's track-panel-header: same label (crate name
+                + true total, or the active mode's label + result count) -
+                the widget never had this at all before, just the bare
+                Back-link/filter-row/list. flex:0 0 auto below means it
+                takes its own height and TrackList's flex:1 1 auto wrapper
+                (already measured via ResizeObserver) simply gets whatever's
+                left, no extra layout math needed. */}
+            <div className="widget-track-area-header">
+              {openCrateName
+                ? openCrateTotal !== null ? `${openCrateName} (${openCrateTotal})` : openCrateName
+                : activeChip
+                  ? `${CHIP_LABELS[activeChip] ?? activeChip} (${tracks.length})`
+                  : ''}
+            </div>
             {showCratesBrowser && (
               <CratesBrowser
                 crates={crates}

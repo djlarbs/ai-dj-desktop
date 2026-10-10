@@ -49,6 +49,11 @@ export default function App() {
   const [openCrateName, setOpenCrateName] = useState(null);
   const [openCrateId, setOpenCrateId] = useState(null);
   const [openCrateParentId, setOpenCrateParentId] = useState(null);
+  // The crate's true total track count (from get_track_view's crate_total,
+  // the playlist's full unfiltered size) - independent of crateFilter's own
+  // scoring/limit, so the header always shows "LATIN POP (250)" regardless
+  // of whether a filter is currently narrowing what's actually displayed.
+  const [openCrateTotal, setOpenCrateTotal] = useState(null);
   const [resultLimit, setResultLimit] = useState(20);
   const [history, setHistory] = useState([]);
   const [crowdMode, setCrowdMode] = useState('peak');
@@ -209,6 +214,7 @@ export default function App() {
     setOpenCrateName(null);
     setOpenCrateId(null);
     setOpenCrateParentId(null);
+    setOpenCrateTotal(null);
     setCrateFilter(null);
     setCurrentFolderId(null);
     if (!chipId) {
@@ -279,6 +285,7 @@ export default function App() {
       setOpenCrateId(crate.id);
       setOpenCrateParentId(parentId);
       setCrateFilter(filter);
+      setOpenCrateTotal(typeof data.crate_total === 'number' ? data.crate_total : null);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -294,6 +301,7 @@ export default function App() {
   const backFromCrate = () => {
     setOpenCrateName(null);
     setOpenCrateId(null);
+    setOpenCrateTotal(null);
     setCrateFilter(null);
     setCurrentFolderId(openCrateParentId === 'root' ? null : openCrateParentId);
     setOpenCrateParentId(null);
@@ -523,7 +531,7 @@ export default function App() {
         <div className="track-panel-header">
           <h2>
             {openCrateName
-              ? openCrateName
+              ? openCrateTotal !== null ? `${openCrateName} (${openCrateTotal})` : openCrateName
               : activeChip
                 ? `${CHIP_LABELS[activeChip] ?? activeChip} (${visibleTracks.length})`
                 : `Library Tracks (${tracks.length})`}
