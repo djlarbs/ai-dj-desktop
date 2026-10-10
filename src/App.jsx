@@ -129,6 +129,12 @@ export default function App() {
   const fetchTracks = async () => {
     if (busyRef.current) return;
     busyRef.current = true;
+    // Shares the same "Loading..." message as a mode-switch fetch (below) -
+    // this call can take several seconds on a cold cache (launch, or a "Sync
+    // Rekordbox Library" click), and without this the empty `tracks` state
+    // rendered "No tracks found" for the whole wait, looking like a failure
+    // instead of a load in progress.
+    setViewLoading(true);
     try {
       const res = await invokeCommand('get_rekordbox_tracks');
       const data = JSON.parse(res);
@@ -142,6 +148,7 @@ export default function App() {
       setError(String(err));
     } finally {
       busyRef.current = false;
+      setViewLoading(false);
     }
   };
 
