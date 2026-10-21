@@ -53,7 +53,16 @@ export default function TrackList({ tracks, onAvoid }) {
         <List
           className="track-list"
           style={{ height: listHeight }}
-          overscanCount={2}
+          // Raised from 2: a fast scrollbar-thumb drag can jump scrollTop by
+          // far more than a couple of rows per native scroll tick, and
+          // react-window only has rows in the DOM for the current range +
+          // overscan - with too little overscan, the browser's compositor
+          // can paint the jumped-to scroll position before React has
+          // committed real row content for it, showing a blank gap until it
+          // catches up. 10 keeps the always-rendered row count small (~15
+          // visible + 20 overscan, nowhere near a full list) while giving
+          // fast drags more buffer to land inside.
+          overscanCount={10}
           rowCount={tracks.length}
           rowHeight={ROW_HEIGHT}
           rowComponent={Row}
