@@ -455,7 +455,14 @@ export default function FloatingWidget() {
     markPlayed,
     markRecent,
     onDecksChanged: handleDecksChanged,
-    // no onNewPlay - the widget has no JUST PLAYED history display
+    // The widget still has no JUST PLAYED display of its own, but a play
+    // detected while it's the visible window must still reach the shared
+    // history store (same mirror-push App.jsx's handleNewPlay does) so the
+    // main window picks it up - on its next 2s sync pull if still hidden,
+    // or immediately on restore.
+    onNewPlay: (entry) => {
+      invokeCommand('push_history_entry', { entry }).catch(() => {});
+    },
   });
 
   // Same mirror-into-shared-store pattern as handleAvoid/markRecent above.

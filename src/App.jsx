@@ -22,6 +22,24 @@ const CROWD_AWARE_MODES = ['harmonic', 'bpm', 'curveball'];
 const BPM_SORT_MODES = ['fresh', 'curveball', 'random', 'energy_boost'];
 const MAX_HISTORY = 100;
 
+// Merges by (title, artist) identity - the same key push_history_entry
+// dedupes by on the Rust side - so this is safe from both directions: an
+// optimistic local entry still waiting on its own fire-and-forget
+// mirror-push to land in Rust is never dropped by the next periodic pull
+// (it simply isn't in `incoming` yet, so `current`'s copy wins), and
+// anything the OTHER window already pushed is never dropped by this
+// window's own optimistic append either. A blind wholesale replace on
+// every pull would flicker: the pull could land in the ~2s gap between an
+// optimistic local append and that same entry's push actually reaching
+// Rust, wiping out an entry that was just shown.
+const mergeHistory = (current, incoming) => {
+  const byIdentity = new Map(current.map((h) => [`${h.title} - ${h.artist}`, h]));
+  incoming.forEach((h) => byIdentity.set(`${h.title} - ${h.artist}`, h));
+  return Array.from(byIdentity.values())
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .slice(-MAX_HISTORY);
+};
+
 const invokeCommand = async (cmd, args = {}) => {
   if (window.__TAURI__?.core?.invoke) {
     return await window.__TAURI__.core.invoke(cmd, args);
@@ -179,16 +197,20 @@ export default function App() {
     let cancelled = false;
     const sync = async () => {
       try {
-        const [avoided, recent, played, remoteCrowdMode] = await Promise.all([
+        const [avoided, recent, played, remoteCrowdMode, remoteHistory] = await Promise.all([
           invokeCommand('get_avoided_tracks'),
           invokeCommand('get_recent_tracks'),
           invokeCommand('get_played_tracks'),
           invokeCommand('get_crowd_mode'),
+          invokeCommand('get_history'),
         ]);
         if (cancelled) return;
         (avoided || []).forEach((name) => avoidedRef.current.add(name));
         (recent || []).forEach((name) => recentRef.current.add(name));
         (played || []).forEach((name) => playedRef.current.add(name));
+        if (remoteHistory) {
+          setHistory((prev) => mergeHistory(prev, remoteHistory));
+        }
         // Functional form so this doesn't compare against a stale
         // mount-time closure value once the user (or the other window)
         // has changed it since this effect was set up.
@@ -379,7 +401,11 @@ export default function App() {
   };
 
   const handleNewPlay = (entry) => {
-    setHistory((prev) => [...prev, entry].slice(-MAX_HISTORY));
+    setHistory((prev) => mergeHistory(prev, [entry]));
+    // Mirrors into the shared Rust-side store (same dual-write pattern as
+    // markPlayed/markRecent/handleAvoid above) so the widget's own restore-
+    // time pull - and this window's own next 2s sync pull - both see it.
+    invokeCommand('push_history_entry', { entry }).catch(() => {});
   };
 
   useDeckPlayedTracker({

@@ -73,6 +73,55 @@ fn get_played_tracks(state: State<PlayedTracks>) -> Vec<String> {
     state.0.all()
 }
 
+// Unlike TrackNameSet above (an unordered anti-repeat set), this is a
+// user-facing chronological log - JUST PLAYED needs insertion order and the
+// full display fields (title/artist/bpm/key/timestamp), not just a name.
+// Capped to the last HISTORY_MAX_ENTRIES, matching the frontend's own
+// MAX_HISTORY. Deduped by (title, artist) on push: each window's local
+// "is this already played" check (playedRef) only resyncs from the shared
+// PlayedTracks set on its own independent ~2s interval, so a window
+// restoring visibility could in principle run its own poll a moment before
+// that resync lands - gating here instead of trusting that timing means a
+// duplicate entry can never land in the log regardless of exact timing on
+// either side. PlayedTracks/AvoidedTracks/RecentTracks/CrowdModeState and
+// their commands are untouched by this.
+const HISTORY_MAX_ENTRIES: usize = 100;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct HistoryEntry {
+    title: String,
+    artist: String,
+    bpm: f64,
+    key: String,
+    timestamp: i64,
+}
+
+struct SharedHistory(Mutex<Vec<HistoryEntry>>);
+
+impl SharedHistory {
+    fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+}
+
+#[tauri::command]
+fn push_history_entry(state: State<SharedHistory>, entry: HistoryEntry) {
+    let mut history = state.0.lock().unwrap();
+    if history.iter().any(|h| h.title == entry.title && h.artist == entry.artist) {
+        return;
+    }
+    history.push(entry);
+    if history.len() > HISTORY_MAX_ENTRIES {
+        let drop_count = history.len() - HISTORY_MAX_ENTRIES;
+        history.drain(0..drop_count);
+    }
+}
+
+#[tauri::command]
+fn get_history(state: State<SharedHistory>) -> Vec<HistoryEntry> {
+    state.0.lock().unwrap().clone()
+}
+
 // ~200KB cap - a crash loop (or a user leaving the app running for weeks)
 // shouldn't let this grow forever. Same ~/.smartset_studio directory the
 // Python side already uses for its own caches, kept independent of it
@@ -423,12 +472,14 @@ fn main() {
         .manage(RecentTracks(TrackNameSet::new()))
         .manage(PlayedTracks(TrackNameSet::new()))
         .manage(CrowdModeState::new())
+        .manage(SharedHistory::new())
         .invoke_handler(tauri::generate_handler![
             get_rekordbox_tracks, get_live_track, export_playlist, get_track_view,
             collapse_to_widget, restore_main_window, resize_widget_window,
             avoid_track, get_avoided_tracks, mark_recent, get_recent_tracks,
             mark_played, get_played_tracks,
             set_crowd_mode, get_crowd_mode,
+            push_history_entry, get_history,
             log_crash
         ])
         .setup(|_app| {
