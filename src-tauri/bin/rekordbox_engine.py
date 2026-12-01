@@ -15,6 +15,31 @@ _CACHE_DIR = os.path.expanduser("~/.smartset_studio")
 _CACHE_PATH = os.path.join(_CACHE_DIR, "library_cache.json")
 _CACHE_TTL_SECONDS = 300  # library rarely changes mid-set; avoid a DB/XML reparse on every live poll
 
+# Same ~200KB front-trim cap as main.rs's crash.log, so a run of repeated
+# DB failures (or a user leaving the app running for weeks) can't grow this
+# forever - see _log_engine_error below.
+_ENGINE_LOG_PATH = os.path.join(_CACHE_DIR, "engine.log")
+_ENGINE_LOG_MAX_BYTES = 200 * 1024
+
+
+def _log_engine_error(exc):
+    try:
+        os.makedirs(_CACHE_DIR, exist_ok=True)
+        line = f"[{datetime.datetime.now().isoformat()}] {type(exc).__name__}: {exc}\n"
+        existing = ""
+        if os.path.exists(_ENGINE_LOG_PATH):
+            with open(_ENGINE_LOG_PATH, "r") as f:
+                existing = f.read()
+        existing += line
+        if len(existing) > _ENGINE_LOG_MAX_BYTES:
+            drop_from = len(existing) - _ENGINE_LOG_MAX_BYTES
+            keep_from = existing.find("\n", drop_from)
+            existing = existing[keep_from + 1:] if keep_from != -1 else existing[drop_from:]
+        with open(_ENGINE_LOG_PATH, "w") as f:
+            f.write(existing)
+    except Exception:
+        pass
+
 # --- TEMPORARY diagnostic for the maximize/deck-detection bug ---------------
 # Flip this to False (or delete this whole block plus its call site and
 # _log_deck_debug/_WINDOW_STATE_SCRIPT below) once the bug is captured and
@@ -86,7 +111,8 @@ def _parse_library_fresh():
                 "full_name": f"{title} - {artist}",
             })
         return tracks
-    except Exception:
+    except Exception as e:
+        _log_engine_error(e)
         return _parse_xml_fallback()
 
 
