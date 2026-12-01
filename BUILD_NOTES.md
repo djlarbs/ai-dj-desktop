@@ -46,10 +46,18 @@ stable signing identity that doesn't change between builds.
 
 Last verified against:
 
-- macOS 26.7 (25G229)
-- Rekordbox 7.2.19.0342
+- macOS 27.2.1 (26B131)
+- Rekordbox 7.2.20.0354
+- Node 24.21.0, npm 11.19.0
+- rustc/cargo 1.98.1, tauri-cli 2.11.4
+- System Python 3.9.6 (`/usr/bin/python3`) with pyrekordbox 0.4.4
 
-Last full health check: 2026-09-28, passed on commit `9eb2dcd`.
+Library: 41,636 tracks. Spot-check counts: Latin Pop 250, AFROBEATS HITS
+594, HipHop 1866. These will drift upward as the library grows - treat them
+as "this order of magnitude, matching Rekordbox exactly" rather than fixed
+numbers.
+
+Last full health check: 2026-12-01, passed on commit `3637f3d`.
 
 If macOS or Rekordbox updates, the first thing to check is Accessibility
 permission — it can go stale even without an app rebuild (see above; the
@@ -63,8 +71,18 @@ Then relaunch and re-grant when prompted. Once that's confirmed, check that
 the deck scrape still returns correct data:
 
 ```bash
-cd src-tauri/bin && python3 -c "import rekordbox_engine as rb; print(rb.get_deck_state())"
+cd src-tauri/bin && /usr/bin/python3 -c "import sys; print(sys.executable); import rekordbox_engine as rb; print(rb.get_deck_state())"
 ```
+
+The explicit `/usr/bin/python3` matters: on this machine, a plain `python3`
+in a Terminal/shell session resolves to Homebrew's `python@3.11` (added to
+PATH by the shell profile), which does **not** have pyrekordbox installed,
+so a DB-touching call like `parse_library()` would silently fall back to a
+stale XML export instead of erroring. The packaged app is unaffected (its
+PATH, inherited from launchd rather than a shell profile, resolves `python3`
+to `/usr/bin/python3`, which does have pyrekordbox) - but running this
+verification command with a bare `python3` from Terminal gives a false
+read. The `sys.executable` print confirms which interpreter actually ran.
 
 (run with a track loaded on at least one deck in Rekordbox - this uses
 Terminal's own Accessibility grant, independent of the packaged app's). A
